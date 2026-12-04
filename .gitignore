@@ -80,3 +80,11 @@ CLAUDE.md
 
 # Stray root npm lockfile (the real one lives in ui/package-lock.json).
 /package-lock.json
+.no-drift-gate
+.cursor/.shared-memory-sessions/
+.cursor/hooks.json.pre-update.*
+.cursor/hooks/*.pre-update.*
+.cursor/rules/*.mdc.pre-update.*
+.cursor/hooks/shared_memory_*.py
+.cursor/hooks.json
+.cursor/rules/fix-upstream-dont-fork.mdc
