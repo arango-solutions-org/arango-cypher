@@ -1,100 +1,20 @@
 """Run a multi-statement plan in one ArangoDB stream transaction.
 
-Execution of a single query lives in arango-query-core (``AqlExecutor``); a
-plan's statements belong there too, as a sequence of ``AqlQuery`` objects
-whose rows feed the next one's bind parameter. Until the package ships that,
-:func:`run_statements` is the upstream-shaped adapter: it takes only
-``(AqlQuery, input_param)`` pairs and a python-arango database, so it moves
-across unchanged.
+Multi-statement transactional execution (:class:`Statement`,
+:class:`PlanExecutionError`, :func:`run_statements`) lives in
+``arango_query_core`` (since 0.2.14 / 0.3.0) and is re-exported here alongside
+the Cypher-plan adapter :func:`execute_plan`.
 """
-
-# upstream: arango-solutions-org/arango-query-core#21 — remove when arango-query-core ships a transactional multi-statement executor
 
 from __future__ import annotations
 
-import logging
-from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import Any
 
-from arango_query_core import AqlQuery
+from arango_query_core import PlanExecutionError, Statement, run_statements
 
 from .plans import TranslationPlan
 
-_log = logging.getLogger("arango_cypher.plan_exec")
-
-
-@dataclass(frozen=True)
-class Statement:
-    """One statement of a sequence: its query, and the bind parameter it reads
-    the previous statement's rows from (``None`` for the first)."""
-
-    query: AqlQuery
-    input_param: str | None = None
-
-
-class PlanExecutionError(RuntimeError):
-    """A statement of a plan (or its commit) failed; the transaction was aborted.
-
-    *step* is the 1-based number of the statement that failed, or ``total + 1``
-    for the commit; the cause is chained (``__cause__``).
-    """
-
-    def __init__(self, step: int, total: int, cause: BaseException) -> None:
-        what = "the commit" if step > total else f"step {step} of {total}"
-        super().__init__(f"{what} failed, transaction aborted: {cause}")
-        self.step = step
-        self.total = total
-
-
-def run_statements(
-    db: Any,
-    statements: Sequence[Statement],
-    *,
-    write_collections: Sequence[str],
-    batch_size: int | None = None,
-    lock_timeout: int | None = None,
-) -> list[Any]:
-    """Run *statements* in order in one stream transaction; return the last one's rows.
-
-    Each statement after the first receives the rows of the one before it as
-    its ``input_param`` bind parameter. *write_collections* are declared for
-    writing (reads of other collections are allowed implicitly). Any failure
-    aborts the transaction — every statement's writes are undone — and is
-    raised as :class:`PlanExecutionError` from the original error.
-    """
-    if not statements:
-        raise ValueError("run_statements needs at least one statement")
-    txn = db.begin_transaction(
-        write=sorted(set(write_collections)), allow_implicit=True, lock_timeout=lock_timeout
-    )
-    rows: list[Any] = []
-    step = 0
-    try:
-        for stmt in statements:
-            step += 1
-            bind_vars = dict(stmt.query.bind_vars)
-            if stmt.input_param is not None:
-                bind_vars[stmt.input_param] = rows
-            cursor = txn.aql.execute(stmt.query.text, bind_vars=bind_vars, batch_size=batch_size)
-            rows = list(cursor)  # read in full: the next statement and the commit need it
-        step += 1
-        txn.commit_transaction()
-    except BaseException as exc:
-        try:
-            txn.abort_transaction()
-        except Exception as abort_exc:  # noqa: BLE001 — reported, the original error wins
-            _log.error(
-                "aborting the plan transaction after step %d of %d failed: %s: %s",
-                step,
-                len(statements),
-                type(abort_exc).__name__,
-                abort_exc,
-            )
-        if isinstance(exc, Exception):
-            raise PlanExecutionError(step, len(statements), exc) from exc
-        raise
-    return rows
+__all__ = ["PlanExecutionError", "Statement", "execute_plan", "run_statements"]
 
 
 def execute_plan(
