@@ -21,7 +21,7 @@ KNOWN_GAPS: dict[str, str] = {
     # upstream: arango-solutions-org/arango-schema-analyzer#44 — remove when multi-label domain/range is exported
     "missing_endpoints": "relationships between several labels get no domain/range",
     # upstream: arango-solutions-org/arango-schema-analyzer#21 — remove when property types are inferred
-    "property_type": "every property is typed string",
+    "property_type": "no property type is declared (coerced to string before arango-query-core 0.3.0)",
     # upstream: arango-solutions-org/arango-schema-analyzer#46 — remove when sparse properties are reported
     "sparse_property": "a property on only some documents of a collection is not reported",
 }
@@ -90,6 +90,6 @@ def differences(acquired: MappingBundle, fixture: MappingBundle) -> list[tuple[s
             out.append(("unexplained", f"{name}.{prop}: acquired, not in the fixture"))
         for prop in sorted(set(wp) & set(gp)):
             if wp[prop] != gp[prop]:
-                kind = "property_type" if gp[prop] == "string" else "unexplained"
+                kind = "property_type" if gp[prop] == "" else "unexplained"
                 out.append((kind, f"{name}.{prop}: fixture {wp[prop]!r}, acquired {gp[prop]!r}"))
     return out

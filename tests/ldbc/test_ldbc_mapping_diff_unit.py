@@ -26,7 +26,7 @@ def test_each_known_gap_is_classified():
 
     def analyzer_like(physical, conceptual):
         del physical["entities"]["Message"]
-        physical["entities"]["Person"]["properties"]["id"]["type"] = "string"
+        physical["entities"]["Person"]["properties"]["id"].pop("type", None)
         for side in ("domain", "range"):
             physical["relationships"]["HAS_CREATOR"].pop(side, None)
         conceptual["relationships"] = [
