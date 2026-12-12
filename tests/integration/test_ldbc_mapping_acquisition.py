@@ -10,6 +10,8 @@ skipped without it.
 
 from __future__ import annotations
 
+from importlib.metadata import version
+
 import pytest
 
 from tests.helpers.mapping_fixtures import mapping_bundle_for
@@ -22,6 +24,9 @@ pytestmark = pytest.mark.integration
 @pytest.fixture(scope="module")
 def acquired(ldbc_arango_url):
     pytest.importorskip("schema_analyzer", reason="the schema analyzer is an optional extra")
+    analyzer = version("arangodb-schema-analyzer")
+    if tuple(int(x) for x in analyzer.split(".")[:2]) < (0, 23):
+        pytest.skip(f"the fixtures declare property types; the analyzer infers them from 0.23 ({analyzer})")
     from arango_cypher.schema_acquire import acquire_mapping_bundle
 
     return {key: acquire_mapping_bundle(db) for key, db in loaded_databases(ldbc_arango_url).items()}

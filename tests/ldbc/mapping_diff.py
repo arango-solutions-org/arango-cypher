@@ -20,8 +20,11 @@ KNOWN_GAPS: dict[str, str] = {
     "missing_supertype": "label hierarchies (Message, Place, Organisation) are not detected",
     # upstream: arango-solutions-org/arango-schema-analyzer#44 — remove when multi-label domain/range is exported
     "missing_endpoints": "relationships between several labels get no domain/range",
-    # upstream: arango-solutions-org/arango-schema-analyzer#21 — remove when property types are inferred
-    "property_type": "no property type is declared (coerced to string before arango-query-core 0.3.0)",
+    # By design since arangodb-schema-analyzer 0.23 (#21): epoch-millisecond numbers stay
+    # `integer`, so the epoch-ms layout's dates are not typed date/datetime (the ISO layout's are).
+    "epoch_datetime": "a date or date-time stored as epoch milliseconds is typed integer",
+    # upstream: arango-solutions-org/arango-query-core#45 — remove when PropertyInfo carries multiValued
+    "list_element_type": "a list-valued property reads as its element type, not array",
     # upstream: arango-solutions-org/arango-schema-analyzer#46 — remove when sparse properties are reported
     "sparse_property": "a property on only some documents of a collection is not reported",
 }
@@ -89,7 +92,21 @@ def differences(acquired: MappingBundle, fixture: MappingBundle) -> list[tuple[s
         for prop in sorted(set(gp) - set(wp)):
             out.append(("unexplained", f"{name}.{prop}: acquired, not in the fixture"))
         for prop in sorted(set(wp) & set(gp)):
-            if wp[prop] != gp[prop]:
-                kind = "property_type" if gp[prop] == "" else "unexplained"
+            if wp[prop] != gp[prop] and not _same_type(wp[prop], gp[prop]):
+                kind = _type_gap(wp[prop], gp[prop])
                 out.append((kind, f"{name}.{prop}: fixture {wp[prop]!r}, acquired {gp[prop]!r}"))
     return out
+
+
+def _same_type(want: str, got: str) -> bool:
+    """An acquired ``integer`` satisfies a fixture ``number``: the fixtures predate the split."""
+    return want == "number" and got == "integer"
+
+
+def _type_gap(want: str, got: str) -> str:
+    """The known gap a property-type difference falls under, or ``"unexplained"``."""
+    if want in ("date", "datetime") and got == "integer":
+        return "epoch_datetime"
+    if want == "array" and got not in ("", "array"):
+        return "list_element_type"
+    return "unexplained"
