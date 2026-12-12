@@ -99,7 +99,13 @@ analyzer = [
   # collection by a field that only repeats its endpoints, and adds CSI
   # mapping ids and relational details; 0.22 writes full IRIs as JSON-LD ids.
   # The five symbols above are unchanged (signatures checked on 0.22.0).
-  "arangodb-schema-analyzer>=0.14.1,<0.23.0",
+  # Ceiling <0.24.0 (2026-12-11, raised together with arango-sparql-py): 0.23
+  # types each property from its sampled values (`type`, `datatype`) instead
+  # of always `string`, refuses a relationship type two relationships share,
+  # finds foreign-key targets behind a name prefix, and adds opt-in allowed
+  # values and relational column-to-property references. Of the five symbols,
+  # only analyze_physical_schema changed: two new optional keywords.
+  "arangodb-schema-analyzer>=0.14.1,<0.24.0",
 ]
 service = [
   # Headless service installs (ServiceMaker / Container Manager /
