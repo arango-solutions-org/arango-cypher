@@ -67,6 +67,14 @@ stopped; `list` showed no service running. The package was already uploaded, so
 release's full output: mask secrets in it rather than filtering out whole lines,
 or the line that names the failure goes too.
 
+The 0.4.1-1 release on 2026-12-13 failed the same way, and its full output
+named the cause: the create returned `HTTP 500 … ArangoPermissionToken
+"arango-user-defined-arango-cypher-py-…-token" … exists and cannot be imported
+into the current release: invalid ownership metadata`. The deleted service's
+permission token was still there when the new install ran. Both times an
+immediate `rollback --to <the uploaded build>` succeeded, so the platform clears
+it within seconds; retry once at once, then after half a minute.
+
 Credentials come from repo-root `.env` (`ARANGO_URL`, `ARANGO_USER`,
 `ARANGO_PASSWORD`, `ARANGO_DB`). Nothing is written to disk and no credential is
 printed. `.env` is gitignored and is **not** bundled by default.
