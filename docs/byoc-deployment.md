@@ -243,6 +243,7 @@ Set these in the Container Manager UI (preferred) or bundle a sanitized `.env`.
 | `ARANGO_CYPHER_ISSUE_REPO`, `ARANGO_CYPHER_ISSUE_TOKEN` | error inbox (above); both or neither |
 | `ARANGO_CYPHER_ISSUE_FLUSH_S` | seconds between issue count updates (default 60) |
 | `ARANGO_CYPHER_SCHEMA_RECHECK_S` | seconds between background rechecks of a served schema per database (default 300; 0 = off) |
+| `ARANGO_CYPHER_ADMIN_USERS` | comma-separated ArangoDB users whose `/connect` may ask for `isAdmin` (needed for `cross_tenant` queries); empty by default, so no session is an admin |
 
 ## Rollback
 

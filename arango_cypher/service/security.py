@@ -637,6 +637,18 @@ def _connect_allowed_hosts() -> frozenset[str]:
     return frozenset(h.strip().lower() for h in raw.split(",") if h.strip())
 
 
+def _admin_users() -> frozenset[str]:
+    """ArangoDB usernames whose ``/connect`` may open an admin session.
+
+    From ``ARANGO_CYPHER_ADMIN_USERS`` (comma-separated, case-sensitive like
+    ArangoDB usernames); empty by default, so no session is an admin until an
+    operator names users. Re-read on every call, as
+    :func:`_connect_allowed_hosts` is, so tests can set it per case.
+    """
+    raw = os.environ.get("ARANGO_CYPHER_ADMIN_USERS", "")
+    return frozenset(u.strip() for u in raw.split(",") if u.strip())
+
+
 def _check_connect_target(url: str) -> None:
     """Raise ``HTTPException(400)`` if ``url`` points at a forbidden target.
 
