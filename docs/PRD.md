@@ -1705,7 +1705,10 @@ everywhere** (unknown labels, missing manifest entries, unparseable plans →
 refuse). **The LLM is never trusted** (Layer 2 reduces retry burden but is not
 counted as a defense for audit). **Bind-variables only** — the tenant identifier
 is never inlined as a literal; Layer 5 refuses literal tenant predicates and
-bind-value mismatches against the session.
+bind-value mismatches against the session. An admin session, the only kind
+that may run `cross_tenant` queries (MT-7), is granted at `/connect` to a user
+the server lists in `ARANGO_CYPHER_ADMIN_USERS` (empty by default); `isAdmin`
+in the request alone is refused with 403 `admin_not_allowed`.
 
 Detailed threat model (T1–T8), the formal definition of "safe", per-layer
 specs, the red-team corpus, and remaining work (MT-6 plan-shape LRU, MT-7 admin

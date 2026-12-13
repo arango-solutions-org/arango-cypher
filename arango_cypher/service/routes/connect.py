@@ -50,6 +50,7 @@ from ..platform_auth import (
     token_facts,
 )
 from ..security import (
+    _admin_users,
     _check_connect_target,
     _describe_connect_error,
     _evict_lru,
@@ -98,6 +99,27 @@ def connect(req: ConnectRequest):
             status_code=400,
             detail=f"Connection failed: {detail}",
         ) from e
+
+    # An admin session (MT-7: the only kind that may run cross_tenant
+    # queries) is granted to the authenticated user named in the server's
+    # ARANGO_CYPHER_ADMIN_USERS, never by the request alone.
+    is_admin = bool(req.isAdmin)
+    if is_admin and req.username not in _admin_users():
+        client.close()
+        log_endpoint_timing(
+            "/connect",
+            round((time.perf_counter() - t0) * 1000, 1),
+            status="error",
+            database=req.database,
+            error_type="admin_not_allowed",
+        )
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "admin_not_allowed",
+                "message": "isAdmin needs the user to be listed in the server's ARANGO_CYPHER_ADMIN_USERS",
+            },
+        )
 
     # ------------------------------------------------------------------
     # Tenant binding (PRD docs/multitenant_prd.md §4 / Wave 7 part 1).
@@ -155,7 +177,7 @@ def connect(req: ConnectRequest):
         client=client,
         tenant_id=tenant_id,
         tenant_key=tenant_key,
-        is_admin=bool(req.isAdmin),
+        is_admin=is_admin,
     )
 
     try:
@@ -171,7 +193,7 @@ def connect(req: ConnectRequest):
         database=req.database,
         databases_visible=len(databases),
         tenant_id=tenant_id,
-        is_admin=bool(req.isAdmin),
+        is_admin=is_admin,
     )
     return ConnectResponse(
         token=token,
@@ -179,7 +201,7 @@ def connect(req: ConnectRequest):
         database=req.database,
         tenant_id=tenant_id,
         tenant_key=tenant_key,
-        is_admin=bool(req.isAdmin),
+        is_admin=is_admin,
     )
 
 

@@ -277,12 +277,10 @@ class TestConnectTenantValidation:
         assert sess.tenant_key is None
         assert sess.is_admin is False
 
-    def test_connect_admin_flag_persists_on_session(self):
-        """``isAdmin=true`` is mirrored on the created session.
-
-        Admin sessions still go through Layer 5 unchanged in this WP;
-        the actual cross-tenant bypass is Wave 9 (MT-7) territory.
-        """
+    def test_connect_admin_flag_persists_on_session(self, monkeypatch):
+        """``isAdmin=true`` from a user the server lists in
+        ``ARANGO_CYPHER_ADMIN_USERS`` is mirrored on the created session."""
+        monkeypatch.setenv("ARANGO_CYPHER_ADMIN_USERS", "ops, root")
         fake_db = _FakeDb(has_tenant_collection=False)
         with _patched_arango_client(_make_fake_client(fake_db)):
             client = TestClient(_app())
@@ -303,6 +301,60 @@ class TestConnectTenantValidation:
         assert body["is_admin"] is True
         sess = _fresh_service()._sessions[body["token"]]
         assert sess.is_admin is True
+
+    @pytest.mark.parametrize(
+        "admin_users",
+        [None, "", "ops", "Root", "root2", " , "],
+        ids=["unset", "empty", "other-user", "other-case", "prefix", "blank-entries"],
+    )
+    def test_connect_admin_flag_needs_a_listed_user(self, monkeypatch, admin_users):
+        """``isAdmin=true`` alone grants nothing: unless the authenticated user
+        is named in ``ARANGO_CYPHER_ADMIN_USERS`` (exactly, case included),
+        ``/connect`` refuses with 403 and opens no session."""
+        if admin_users is None:
+            monkeypatch.delenv("ARANGO_CYPHER_ADMIN_USERS", raising=False)
+        else:
+            monkeypatch.setenv("ARANGO_CYPHER_ADMIN_USERS", admin_users)
+        sessions_before = set(_fresh_service()._sessions)
+        fake_db = _FakeDb(has_tenant_collection=False)
+        with _patched_arango_client(_make_fake_client(fake_db)):
+            client = TestClient(_app())
+            resp = client.post(
+                "/connect",
+                json={
+                    "url": "http://example.invalid",
+                    "database": "test",
+                    "username": "root",
+                    "password": "",
+                    "tenantId": "tenant-A-uuid",
+                    "isAdmin": True,
+                },
+            )
+
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"]["error"] == "admin_not_allowed"
+        assert set(_fresh_service()._sessions) == sessions_before
+
+    def test_a_listed_user_without_the_flag_is_not_an_admin(self, monkeypatch):
+        """Being listed does not make every session of that user an admin:
+        the session is one only when ``/connect`` asks for it."""
+        monkeypatch.setenv("ARANGO_CYPHER_ADMIN_USERS", "root")
+        fake_db = _FakeDb(has_tenant_collection=False)
+        with _patched_arango_client(_make_fake_client(fake_db)):
+            client = TestClient(_app())
+            resp = client.post(
+                "/connect",
+                json={
+                    "url": "http://example.invalid",
+                    "database": "test",
+                    "username": "root",
+                    "password": "",
+                },
+            )
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["is_admin"] is False
+        assert _fresh_service()._sessions[resp.json()["token"]].is_admin is False
 
     def test_connect_uses_tenant_id_as_default_tenant_key(self):
         """``tenantKey`` defaults to ``tenantId`` when omitted."""
@@ -667,6 +719,10 @@ class TestAdminCrossTenantBypassGating:
     is covered at the adapter/validator level in
     ``tests/test_tenant_admin_bypass.py``.
     """
+
+    @pytest.fixture(autouse=True)
+    def _root_may_be_admin(self, monkeypatch):
+        monkeypatch.setenv("ARANGO_CYPHER_ADMIN_USERS", "root")
 
     def _connect(self, *, is_admin: bool) -> str:
         fake_db = _FakeDb(has_tenant_collection=False)
