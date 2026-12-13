@@ -1,7 +1,7 @@
 # arango-cypher-py — Product Requirements Document (Consolidated)
 
-**Status:** Active development · **v0.2.0**
-**Last updated:** 2026-10-23
+**Status:** Active development · **v0.4.0**
+**Last updated:** 2026-12-13
 **Owner:** arango-cypher-py maintainers
 
 > **This is the single, all-encompassing PRD for the project.** It consolidates the
