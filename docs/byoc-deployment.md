@@ -48,7 +48,8 @@ SERVICE_ROOT_PATH=/_service/uds/_db/IAM/arango-cypher-py \
   bash scripts/package-byoc.sh                     # build the tarball
 uv run --group deploy arango-byoc-deploy list       # what already exists
 uv run --group deploy arango-byoc-deploy release    # pre-flight, upload, swap, verify
-uv run --group deploy arango-byoc-deploy verify     # probe the public URL
+uv run --group deploy arango-byoc-deploy list       # confirm one service is running
+uv run --group deploy arango-byoc-deploy verify     # probe the public URL (signed in)
 ```
 
 Deployment uses the shared [`arango-byoc-deploy`](https://github.com/ArthurKeen/arango-byoc-deploy)
@@ -56,6 +57,15 @@ tool, pinned in the `deploy` dependency group; this repo's settings live in
 `[tool.arango-byoc]` in `pyproject.toml`. `release` replaces a running service
 without asking (upload first, then delete and recreate): there is no
 `--replace` flag any more.
+
+**A release can leave nothing running.** The delete and the create are two
+platform calls. On 2026-12-12 the release of 0.4.0-1 uploaded the package and
+deleted the running 0.3.0-1 service, then printed no `created …` line and
+stopped; `list` showed no service running. The package was already uploaded, so
+`rollback --to 0.4.0-1` created the service fresh and verified it. So after every
+`release`, run `list` and check that one service is running, and keep the
+release's full output: mask secrets in it rather than filtering out whole lines,
+or the line that names the failure goes too.
 
 Credentials come from repo-root `.env` (`ARANGO_URL`, `ARANGO_USER`,
 `ARANGO_PASSWORD`, `ARANGO_DB`). Nothing is written to disk and no credential is
@@ -137,12 +147,19 @@ protobuf `string->string`; a JSON boolean is rejected with `invalid value for
 string field value: true`. Hence `has_ui: "true"`.
 
 **There is no update endpoint.** An update is delete-then-deploy, which is what
-`release --replace` does. Without `--replace` the script refuses rather than
-leaving two services on one instance name.
+`release` does (see above), so it never leaves two services on one instance
+name.
 
 **`DEPLOYED` does not mean serving.** The platform reports `DEPLOYED` as soon as
 the pod launches, but the entrypoint then installs dependencies — roughly 45
 seconds before the first 200. `verify` is the real check; expect 404s before it.
+
+It also keeps reporting `DEPLOYED` after the pod has gone. On 2026-12-01 the
+0.3.0-1 service and five other teams' services deployed earlier answered every
+signed-in request with 503 `upstream connect error … remote connection failure`,
+while the platform listed each as `DEPLOYED`, "Install complete". Redeploying the
+same build (`rollback --to <the live build>`) brought ours back; nothing needs
+rebuilding.
 
 **Platform login: what the pod gets, and how to check it.** Users are signed in
 by the platform, not by the app. The gateway forwards each request with the
@@ -160,6 +177,13 @@ the platform at `https://<host>/ui/` first, in the same browser; without that
 the gateway answers `{"message":"Unauthorized"}` before the request reaches
 the app. Checked on prod.demo IAM (0.2.0-14): CA injected and verifying,
 sidecar naming the user, minted token accepted.
+
+Since about 2026-12-01 this applies to **every** path of a service on
+prod.demo, `/health` and `/openapi.json` included: an unauthenticated `curl`
+gets that 401 from the gateway, so a 401 alone says nothing about the service.
+`arango-byoc-deploy verify` signs in with the `.env` credentials first, so its
+probes pass. To check by hand, get a token from `POST <host>/_open/auth` with
+those credentials and send it as `Authorization: bearer <token>`.
 
 ## Package-specific notes
 
@@ -231,6 +255,30 @@ uv run --group deploy arango-byoc-deploy rollback --to 0.2.0-1
 ```
 
 `delete` removes the running service and leaves the uploaded packages alone.
+`rollback --to` the build that is already live restarts it, which is the fix
+for a service that reports `DEPLOYED` but does not answer (above).
+
+## Releasing a tag from a git worktree
+
+Release a tag from a worktree of it rather than from a working checkout, so the
+bundle holds exactly the tagged code:
+
+```bash
+git worktree add --detach ../cypher-release v0.4.0
+cd ../cypher-release
+ln -s <main checkout>/.env .env      # the tool reads only the repo-root .env
+SERVICE_ROOT_PATH=/_service/uds/_db/IAM/arango-cypher-py bash scripts/package-byoc.sh
+uv run --group deploy arango-byoc-deploy release
+uv run --group deploy arango-byoc-deploy list
+rm arango-cypher-byoc.tar.gz .env    # the tarball holds the error-inbox token
+cd - && git worktree remove --force ../cypher-release
+```
+
+- Run `uv run --group deploy` in the worktree, never in a checkout you work
+  in: `uv run` re-syncs that checkout's environment to the deploy group.
+- Do **not** symlink `ui/node_modules` into the worktree. `package-byoc.sh` runs
+  `npm ci`, which follows the link and empties the other checkout's
+  `node_modules` (2026-11-24). Let the worktree install its own.
 
 ## Open item
 
