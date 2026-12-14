@@ -142,7 +142,7 @@ class TestComputeRateLimit:
         from types import SimpleNamespace
 
         return SimpleNamespace(
-            headers={"Authorization": key},
+            headers={"Authorization": f"Bearer {key}"},
             client=SimpleNamespace(host="127.0.0.1"),
         )
 
@@ -186,22 +186,28 @@ class TestComputeRateLimit:
         else:
             raise AssertionError("Expected compute rate limit to trip")
 
-    def test_client_key_falls_back_to_ip_then_anon(self):
+    def test_client_key_is_the_live_session_then_ip_then_anon(self, monkeypatch):
+        import hashlib
         from types import SimpleNamespace
 
         from arango_cypher.service import _client_key
 
-        # Authorization wins.
-        r1 = SimpleNamespace(headers={"Authorization": "tok"}, client=SimpleNamespace(host="1.2.3.4"))
-        assert _client_key(r1) == "tok"
+        monkeypatch.setitem(_sessions, "tok", _make_fake_session("tok"))
+        hashed = "session:" + hashlib.sha256(b"tok").hexdigest()[:32]
 
-        # No Authorization → IP.
-        r2 = SimpleNamespace(headers={}, client=SimpleNamespace(host="1.2.3.4"))
-        assert _client_key(r2) == "1.2.3.4"
+        # A live session wins, by either header, and is stored hashed.
+        r1 = SimpleNamespace(headers={"Authorization": "Bearer tok"}, client=SimpleNamespace(host="1.2.3.4"))
+        assert _client_key(r1) == hashed
+        r2 = SimpleNamespace(headers={"X-Arango-Session": "tok"}, client=SimpleNamespace(host="1.2.3.4"))
+        assert _client_key(r2) == hashed
 
-        # No Authorization, no client → "anon".
-        r3 = SimpleNamespace(headers={}, client=None)
-        assert _client_key(r3) == "anon"
+        # No session header → the address.
+        r3 = SimpleNamespace(headers={}, client=SimpleNamespace(host="1.2.3.4"))
+        assert _client_key(r3) == "ip:1.2.3.4"
+
+        # No session header, no client → "anon".
+        r4 = SimpleNamespace(headers={}, client=None)
+        assert _client_key(r4) == "ip:anon"
 
     def test_compute_dep_is_wired_to_validate_endpoint(self):
         # Sanity: the ``/validate`` endpoint actually invokes

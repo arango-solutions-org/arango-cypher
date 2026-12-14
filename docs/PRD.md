@@ -328,6 +328,30 @@ Endpoint families (all under `arango_cypher.service`):
 - **Multi-tenant** — `GET /tenants[?collection=…]`; `tenant_context` field on the
   NL routes; `safe_execute`/EXPLAIN validation on every execute path.
 - **Agentic tools** — `GET /tools/schemas`, `POST /tools/call`.
+
+Rate limits are per-minute in-memory token buckets, answered with a 429 when
+empty:
+
+- **NL** (`NL_RATE_LIMIT_PER_MINUTE`, default 10): `/nl2cypher`, `/nl2aql`,
+  `/nl-samples`.
+- **Compute** (`COMPUTE_RATE_LIMIT_PER_MINUTE`, default 100): every other
+  route that reads or writes a database or the local corrections stores,
+  including `/graphs`, `/connections`, `/session/*`, `/tenants*`, `/examples`
+  and `/schema/*`.
+- **Login** (`LOGIN_RATE_LIMIT_PER_MINUTE`, default 20): `POST /connect`.
+
+The NL and compute buckets are keyed by the caller's session when the request
+names a live one (`X-Arango-Session` or `Authorization: Bearer`), otherwise
+by the client address; a token that names no session counts as no token. The
+login bucket is keyed by the client address plus the server URL and username
+the request names. Keys hold hashes, never a session token or a username. A
+key idle for a full minute has refilled and is forgotten. Not limited: routes
+that read no database (`/health`, `/connect/defaults`, `/cypher-profile`,
+`/sample-queries`, `/tools/schemas`, `/disconnect`, `GET /connect/platform`,
+`/connect/platform/diagnostics`) and `POST /connect/platform`, which only the
+platform gateway reaches, after it has authenticated the caller.
+`tests/test_service_rate_limits.py` fails when a new route is neither limited
+nor on that list.
 - **Mined examples** — `GET /examples` (session-scoped; §10, "Mined examples").
 - **Error inbox** — the service files its own bugs as issues in a private
   GitHub repository (`ARANGO_CYPHER_ISSUE_REPO`, with a fine-grained token
