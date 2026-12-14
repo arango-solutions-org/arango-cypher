@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import importlib
 import logging
-import sys
 from contextlib import contextmanager
 from typing import Any
 from unittest import mock
@@ -117,39 +116,6 @@ def _make_fake_client(db: _FakeDb):
 def _app():
     """Resolve the FastAPI app from the *current* service module."""
     return _fresh_service().app
-
-
-@pytest.fixture(autouse=True)
-def _reset_nl_rate_limit():
-    """Reset the process-global NL rate-limit bucket before each test.
-
-    ``_check_nl_rate_limit`` uses a module-level ``_TokenBucket``
-    (``NL_RATE_LIMIT_PER_MINUTE`` = 10/min) keyed by client identity. Every
-    ``TestClient`` here shares the ``testclient`` key, so NL calls made by
-    *earlier* test files in a full-suite run can drain the bucket and make the
-    ``/nl2cypher`` / ``/nl2aql`` routes here return a spurious 429 — masking
-    what these tests actually assert (tenant precedence + Layer-3 wiring).
-
-    ``test_service_hardening`` reloads ``arango_cypher.service`` via
-    ``importlib``, so several ``security`` module copies (each with its own
-    bucket instance and its own ``_TokenBucket`` class) can be live at once.
-    We therefore scan *every* live ``arango_cypher.service*`` module and clear
-    the per-key state of any bucket-shaped attribute — duck-typed, since an
-    ``isinstance`` check against one class would miss buckets built by another
-    reloaded copy. This restores full capacity regardless of which module
-    instance the route under test actually resolved.
-    """
-    for name, mod in list(sys.modules.items()):
-        if mod is None or not name.startswith("arango_cypher.service"):
-            continue
-        for attr in ("_nl_bucket", "_compute_bucket"):
-            bucket = getattr(mod, attr, None)
-            tokens = getattr(bucket, "_tokens", None)
-            last_refill = getattr(bucket, "_last_refill", None)
-            if isinstance(tokens, dict) and isinstance(last_refill, dict):
-                tokens.clear()
-                last_refill.clear()
-    yield
 
 
 # ---------------------------------------------------------------------------

@@ -32,6 +32,7 @@ from ..safe_exec import (
 )
 from ..security import (
     _COLLECTION_NAME_RE,
+    _check_compute_rate_limit,
     _check_nl_rate_limit,
     _get_session,
     _optional_session,
@@ -480,7 +481,7 @@ def nl2aql_endpoint(
 _TENANT_CATALOG_LIMIT = 10000
 
 
-@app.get("/tenants")
+@app.get("/tenants", dependencies=[Depends(_check_compute_rate_limit)])
 def tenants_endpoint(
     collection: str | None = None,
     session: _Session = Depends(_get_session),
@@ -598,7 +599,7 @@ _TENANT_DISCOVER_LIMIT = 5000
 _TENANT_DISCOVER_MAX_COLLECTIONS = 8
 
 
-@app.post("/tenants/discover")
+@app.post("/tenants/discover", dependencies=[Depends(_check_compute_rate_limit)])
 def tenants_discover_endpoint(
     req: TenantDiscoverRequest,
     session: _Session = Depends(_get_session),

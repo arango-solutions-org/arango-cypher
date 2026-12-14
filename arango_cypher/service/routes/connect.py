@@ -51,7 +51,9 @@ from ..platform_auth import (
 )
 from ..security import (
     _admin_users,
+    _check_compute_rate_limit,
     _check_connect_target,
+    _check_login_rate_limit,
     _describe_connect_error,
     _evict_lru,
     _get_session,
@@ -63,7 +65,7 @@ from ..security import (
 
 
 @app.post("/connect", response_model=ConnectResponse)
-def connect(req: ConnectRequest):
+def connect(req: ConnectRequest, request: Request):
     """Authenticate to ArangoDB; returns a session token."""
     # ``ArangoClient`` is read off the package init at call time so the
     # ``monkeypatch.setattr("arango_cypher.service.ArangoClient", _FakeClient)``
@@ -74,6 +76,7 @@ def connect(req: ConnectRequest):
     from arango_cypher import service as _svc
 
     t0 = time.perf_counter()
+    _check_login_rate_limit(request, req.url, req.username)
     _check_connect_target(req.url)
     try:
         url = req.url.rstrip("/")
@@ -230,6 +233,9 @@ def platform_status(request: Request):
     return PlatformStatus(available=reason is None, database=default_database(), reason=reason)
 
 
+# Not rate-limited here: the route answers only behind the platform gateway,
+# which has already authenticated the caller, and every caller shares the
+# gateway's address, so an address-keyed bucket would throttle all users as one.
 @app.post("/connect/platform", response_model=ConnectResponse)
 def connect_platform(req: PlatformConnectRequest, request: Request):
     """Open a session as the platform user who sent this request.
@@ -420,7 +426,7 @@ def platform_diagnostics(request: Request) -> dict[str, Any]:
     return report
 
 
-@app.post("/session/tenant")
+@app.post("/session/tenant", dependencies=[Depends(_check_compute_rate_limit)])
 def bind_session_tenant(
     req: BindTenantRequest,
     session: _Session = Depends(_get_session),
@@ -479,7 +485,7 @@ def bind_session_tenant(
     return {"tenant_id": tenant_id, "tenant_key": tenant_key, "bound": tenant_id is not None}
 
 
-@app.get("/graphs")
+@app.get("/graphs", dependencies=[Depends(_check_compute_rate_limit)])
 def list_graphs(session: _Session = Depends(_get_session)):
     """List the connected database's named graphs and their collections.
 
@@ -532,7 +538,7 @@ def list_graphs(session: _Session = Depends(_get_session)):
     return {"graphs": graphs}
 
 
-@app.post("/session/graph")
+@app.post("/session/graph", dependencies=[Depends(_check_compute_rate_limit)])
 def bind_session_graph(
     req: BindGraphRequest,
     session: _Session = Depends(_get_session),
@@ -588,7 +594,7 @@ def disconnect(session: _Session = Depends(_get_session)):
     return {"status": "disconnected"}
 
 
-@app.get("/connections")
+@app.get("/connections", dependencies=[Depends(_check_compute_rate_limit)])
 def list_connections(_auth: _Session | None = Depends(_require_session_in_public_mode)):
     """List active sessions (admin/debug). Requires auth in public mode."""
     t0 = time.perf_counter()

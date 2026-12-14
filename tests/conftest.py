@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 # Before any test module imports arango_cypher.service: the service loads the
@@ -13,6 +14,35 @@ os.environ.setdefault("ARANGO_CYPHER_NO_DOTENV", "1")
 import pytest
 
 from tests.helpers.corpus import CorpusCase, load_all_cases
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limit_buckets():
+    """Give every test full service rate-limit buckets.
+
+    The buckets (NL, compute, login) are process-global and keyed by client,
+    and every ``TestClient`` shares the ``testclient`` address, so requests
+    made by earlier tests would otherwise drain a bucket and turn a later
+    test's request into a spurious 429.
+
+    ``test_service_hardening`` reloads ``arango_cypher.service`` with
+    ``importlib``, so several ``security`` module copies (each with its own
+    bucket instances and its own ``_TokenBucket`` class) can be live at once.
+    Every live ``arango_cypher.service*`` module is therefore scanned and each
+    bucket-shaped attribute cleared, duck-typed rather than checked with
+    ``isinstance`` against one copy of the class.
+    """
+    for name, mod in list(sys.modules.items()):
+        if mod is None or not name.startswith("arango_cypher.service"):
+            continue
+        for attr in ("_nl_bucket", "_compute_bucket", "_login_bucket"):
+            bucket = getattr(mod, attr, None)
+            tokens = getattr(bucket, "_tokens", None)
+            last_refill = getattr(bucket, "_last_refill", None)
+            if isinstance(tokens, dict) and isinstance(last_refill, dict):
+                tokens.clear()
+                last_refill.clear()
+    yield
 
 
 @pytest.fixture(scope="session")

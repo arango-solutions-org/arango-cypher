@@ -332,7 +332,7 @@ def schema_introspect(
     return result
 
 
-@app.get("/schema/properties")
+@app.get("/schema/properties", dependencies=[Depends(_check_compute_rate_limit)])
 def schema_properties(
     collection: str,
     sample: int = 100,
@@ -420,7 +420,7 @@ def schema_statistics(
     return {"status": "ready", "statistics": stats, "elapsed_seconds": elapsed}
 
 
-@app.get("/schema/status")
+@app.get("/schema/status", dependencies=[Depends(_check_compute_rate_limit)])
 def schema_status(
     cache_collection: str | None = None,
     cache_key: str | None = None,
@@ -481,7 +481,7 @@ def schema_status(
     }
 
 
-@app.post("/schema/invalidate-cache")
+@app.post("/schema/invalidate-cache", dependencies=[Depends(_check_compute_rate_limit)])
 def schema_invalidate_cache(
     cache_collection: str | None = None,
     cache_key: str | None = None,
@@ -596,7 +596,7 @@ def schema_force_reacquire(
     return payload
 
 
-@app.post("/schema/index/create")
+@app.post("/schema/index/create", dependencies=[Depends(_check_compute_rate_limit)])
 def create_index(
     req: CreateIndexRequest,
     session: _Session = Depends(_get_session),

@@ -15,10 +15,14 @@ imports keep working across the split.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
+import json
 import os
 import re
+import threading
 import time
+from collections import OrderedDict
 from contextlib import contextmanager
 from typing import Any
 from urllib.parse import urlparse
@@ -344,45 +348,83 @@ NL_RATE_LIMIT_PER_MINUTE = int(os.getenv("NL_RATE_LIMIT_PER_MINUTE", "10"))
 # Override per-deployment via env. See docs/audits/2026-04-28-post-hardening-audit.md.
 COMPUTE_RATE_LIMIT_PER_MINUTE = int(os.getenv("COMPUTE_RATE_LIMIT_PER_MINUTE", "100"))
 
+# Third bucket, for ``POST /connect``: each attempt is a login against the
+# target ArangoDB, so it is kept low and keyed by the client's address.
+LOGIN_RATE_LIMIT_PER_MINUTE = int(os.getenv("LOGIN_RATE_LIMIT_PER_MINUTE", "20"))
+
+#: Seconds in which an idle key refills to capacity (the buckets are per minute).
+_BUCKET_WINDOW_S = 60.0
+
 
 class _TokenBucket:
-    """Simple per-key in-memory token bucket for rate limiting."""
+    """Per-key in-memory token bucket for rate limiting.
 
-    __slots__ = ("_capacity", "_tokens", "_last_refill")
+    Thread-safe (sync routes run in a thread pool). A key idle for a full
+    window has refilled to capacity, so it is forgotten: that changes no
+    answer, and keeps memory to the keys seen in the last minute however
+    many distinct keys callers send.
+    """
+
+    __slots__ = ("_capacity", "_tokens", "_last_refill", "_lock")
 
     def __init__(self, capacity: int):
         self._capacity = capacity
         self._tokens: dict[str, float] = {}
-        self._last_refill: dict[str, float] = {}
+        # Least recently used first, so idle keys are found at the front.
+        self._last_refill: OrderedDict[str, float] = OrderedDict()
+        self._lock = threading.Lock()
 
     def allow(self, key: str) -> bool:
         now = time.time()
-        last = self._last_refill.get(key, now)
-        elapsed = now - last
-        current = self._tokens.get(key, float(self._capacity))
-        current = min(self._capacity, current + elapsed * (self._capacity / 60.0))
-        self._last_refill[key] = now
-        if current >= 1.0:
-            self._tokens[key] = current - 1.0
-            return True
-        self._tokens[key] = current
-        return False
+        with self._lock:
+            self._forget_idle(now)
+            last = self._last_refill.get(key, now)
+            elapsed = now - last
+            current = self._tokens.get(key, float(self._capacity))
+            current = min(self._capacity, current + elapsed * (self._capacity / _BUCKET_WINDOW_S))
+            self._last_refill[key] = now
+            self._last_refill.move_to_end(key)
+            if current >= 1.0:
+                self._tokens[key] = current - 1.0
+                return True
+            self._tokens[key] = current
+            return False
+
+    def _forget_idle(self, now: float) -> None:
+        while self._last_refill:
+            key, last = next(iter(self._last_refill.items()))
+            if now - last < _BUCKET_WINDOW_S:
+                return
+            del self._last_refill[key]
+            self._tokens.pop(key, None)
 
 
 _nl_bucket = _TokenBucket(NL_RATE_LIMIT_PER_MINUTE)
 _compute_bucket = _TokenBucket(COMPUTE_RATE_LIMIT_PER_MINUTE)
+_login_bucket = _TokenBucket(LOGIN_RATE_LIMIT_PER_MINUTE)
+
+
+def _address_key(request: Request) -> str:
+    return "ip:" + (request.client.host if request.client else "anon")
 
 
 def _client_key(request: Request) -> str:
-    """Per-client rate-limit key.
+    """Per-client rate-limit key: the session, else the client's address.
 
-    Authorization header (a session token in our case) when available, else
-    the remote IP, else the literal string ``"anon"``. Centralised so both
-    rate-limit dependencies key identically — a request that exhausts the
-    NL bucket should also be tracked in the compute bucket under the same
-    identity.
+    A session token counts only when it names a live session
+    (``X-Arango-Session``, or ``Authorization: Bearer``), and is stored
+    hashed. Any other header value is ignored: a caller that sent a new
+    made-up value on each request got a fresh bucket each time. Centralised
+    so every rate-limit dependency keys identically.
     """
-    return request.headers.get("Authorization") or (request.client.host if request.client else "anon")
+    token = request.headers.get("X-Arango-Session", "")
+    if not token:
+        auth = request.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            token = auth[7:]
+    if token and token in _sessions:
+        return "session:" + hashlib.sha256(token.encode("utf-8")).hexdigest()[:32]
+    return _address_key(request)
 
 
 def _resolve_bucket(name: str) -> _TokenBucket:
@@ -409,13 +451,30 @@ def _check_nl_rate_limit(request: Request) -> None:
         raise HTTPException(status_code=429, detail="Rate limit exceeded for NL endpoints")
 
 
+def _check_login_rate_limit(request: Request, url: str, username: str) -> None:
+    """Bucket for ``POST /connect`` (``LOGIN_RATE_LIMIT_PER_MINUTE``, 20/min).
+
+    A login attempt has no session yet, so the key is the client's address
+    plus the account it names (server URL and username): repeated password
+    attempts against one account are bounded, while different users behind
+    one proxy address do not share a bucket. The account part is hashed so
+    no username is held in memory in clear.
+    """
+    account = hashlib.sha256(json.dumps([url, username]).encode("utf-8")).hexdigest()[:32]
+    if not _resolve_bucket("_login_bucket").allow(f"login:{_address_key(request)}:{account}"):
+        raise HTTPException(status_code=429, detail="Rate limit exceeded for connect attempts")
+
+
 def _check_compute_rate_limit(request: Request) -> None:
     """Cheaper rate-limit bucket for the CPU-bound non-LLM endpoints.
 
-    Applied to ``/translate``, ``/validate``, ``/execute*``, ``/explain``,
+    Applied to every route that reads or writes a database or the local
+    stores: ``/translate``, ``/validate``, ``/execute*``, ``/explain``,
     ``/aql-profile``, ``/schema/*``, ``/suggest-indexes``,
-    ``/mapping/*-owl``, and ``/tools/call`` — see audit-v2 finding #2 for
-    the cost-tier rationale. Default capacity is
+    ``/mapping/*-owl``, ``/tools/call``, ``/graphs``,
+    ``/session/*``, ``/connections``, ``/tenants*``, ``/examples`` and the
+    corrections stores — see audit-v2 finding #2 for the cost-tier
+    rationale. Default capacity is
     ``COMPUTE_RATE_LIMIT_PER_MINUTE`` (100/min), an order of magnitude
     above the LLM bucket so a normal interactive workflow never trips it.
     """

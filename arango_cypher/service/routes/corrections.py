@@ -22,10 +22,10 @@ from ... import nl_corrections as _nl_corrections
 from ..app import app
 from ..models import CorrectionRequest, NLCorrectionRequest
 from ..observability import log_endpoint_timing
-from ..security import _require_session_in_public_mode, _Session
+from ..security import _check_compute_rate_limit, _require_session_in_public_mode, _Session
 
 
-@app.post("/corrections")
+@app.post("/corrections", dependencies=[Depends(_check_compute_rate_limit)])
 def save_correction(
     req: CorrectionRequest,
     _auth: _Session | None = Depends(_require_session_in_public_mode),
@@ -50,7 +50,7 @@ def save_correction(
     return {"id": row_id, "status": "saved"}
 
 
-@app.get("/corrections")
+@app.get("/corrections", dependencies=[Depends(_check_compute_rate_limit)])
 def list_corrections(
     limit: int = 100,
     _auth: _Session | None = Depends(_require_session_in_public_mode),
@@ -83,7 +83,7 @@ def list_corrections(
     }
 
 
-@app.delete("/corrections/{correction_id}")
+@app.delete("/corrections/{correction_id}", dependencies=[Depends(_check_compute_rate_limit)])
 def delete_correction(
     correction_id: int,
     _auth: _Session | None = Depends(_require_session_in_public_mode),
@@ -103,7 +103,7 @@ def delete_correction(
     return {"status": "deleted"}
 
 
-@app.delete("/corrections")
+@app.delete("/corrections", dependencies=[Depends(_check_compute_rate_limit)])
 def delete_all_corrections(
     _auth: _Session | None = Depends(_require_session_in_public_mode),
 ):
@@ -119,7 +119,7 @@ def delete_all_corrections(
     return {"status": "deleted", "count": count}
 
 
-@app.post("/nl-corrections")
+@app.post("/nl-corrections", dependencies=[Depends(_check_compute_rate_limit)])
 def save_nl_correction(
     req: NLCorrectionRequest,
     _auth: _Session | None = Depends(_require_session_in_public_mode),
@@ -159,7 +159,7 @@ def save_nl_correction(
     return {"id": row_id, "status": "saved"}
 
 
-@app.get("/nl-corrections")
+@app.get("/nl-corrections", dependencies=[Depends(_check_compute_rate_limit)])
 def list_nl_corrections(
     limit: int = 100,
     _auth: _Session | None = Depends(_require_session_in_public_mode),
@@ -190,7 +190,7 @@ def list_nl_corrections(
     }
 
 
-@app.delete("/nl-corrections/{correction_id}")
+@app.delete("/nl-corrections/{correction_id}", dependencies=[Depends(_check_compute_rate_limit)])
 def delete_nl_correction(
     correction_id: int,
     _auth: _Session | None = Depends(_require_session_in_public_mode),
@@ -210,7 +210,7 @@ def delete_nl_correction(
     return {"status": "deleted"}
 
 
-@app.delete("/nl-corrections")
+@app.delete("/nl-corrections", dependencies=[Depends(_check_compute_rate_limit)])
 def delete_all_nl_corrections(
     _auth: _Session | None = Depends(_require_session_in_public_mode),
 ):

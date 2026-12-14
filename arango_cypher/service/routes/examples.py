@@ -16,10 +16,10 @@ from fastapi import Depends, HTTPException, Query
 from ...query_mining.store import MAX_LIST, collection_name, list_examples
 from ..app import _svc_logger, app
 from ..observability import log_endpoint_timing
-from ..security import _get_session, _Session
+from ..security import _check_compute_rate_limit, _get_session, _Session
 
 
-@app.get("/examples")
+@app.get("/examples", dependencies=[Depends(_check_compute_rate_limit)])
 def mined_examples(
     limit: int = Query(50, ge=1, le=MAX_LIST),
     session: _Session = Depends(_get_session),
