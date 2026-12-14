@@ -25,6 +25,7 @@ from arango_query_core import MappingBundle, MappingSource
 
 from arango_cypher.schema_acquire import (
     SchemaChangeReport,
+    _cache_key,
     _mapping_cache,
     describe_schema_change,
     get_mapping,
@@ -37,6 +38,7 @@ from arango_cypher.schema_cache import (
     bundle_from_doc,
     bundle_to_doc,
 )
+from tests.helpers.db_identity import with_identity
 
 # ---------------------------------------------------------------------------
 # Test doubles
@@ -105,7 +107,7 @@ def _make_db_with_cache_support(
     """
     store: dict[str, _FakeCollection] = {}
 
-    db = MagicMock()
+    db = with_identity(MagicMock())
     db.name = "testdb"
     db.collections.return_value = collections or []
     cnts = counts or {}
@@ -511,10 +513,10 @@ class TestInvalidateCache:
     def test_clears_in_memory_cache(self):
         db, _ = _make_db_with_cache_support(collections=[{"name": "users", "type": 2}])
         get_mapping(db, strategy="heuristic", cache_collection=None)
-        assert db.name in _mapping_cache
+        assert _cache_key(db) in _mapping_cache
 
         invalidate_cache(db, cache_collection=None)
-        assert db.name not in _mapping_cache
+        assert _cache_key(db) not in _mapping_cache
 
     def test_clears_persistent_cache(self):
         db, store = _make_db_with_cache_support(collections=[{"name": "users", "type": 2}])

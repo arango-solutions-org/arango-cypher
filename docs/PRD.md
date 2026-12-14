@@ -495,12 +495,22 @@ gated by `CACHE_SCHEMA_VERSION`). The persistent tier survives restarts and is
 shared across replicas. Exposed via `GET /schema/status` and
 `POST /schema/invalidate-cache`.
 
+The process-local tier is keyed by the server, the user and the database
+(`schema_acquire._cache_key`): the user is the basic-auth username or, for a
+platform login or a token minted for background work, the JWT's
+`preferred_username`. So a session is served only a mapping built for its own
+user on the same database of the same server, never another server's database
+of the same name or a mapping built by a user who can read more. A handle whose
+server or user cannot be read skips the process-local tier and uses the
+persistent one, which it reads with its own credentials. Background warms and
+rechecks are tracked per the same scope.
+
 **A served schema rechecks itself.** `GET /schema/introspect` answers from the
 cache and never fingerprints or analyzes on the request path, because on a
 large database the fingerprints alone cost seconds. Nothing else re-analyzes
 it where the catalog process doesn't run, as on BYOC. So introspect starts a
 background **recheck**: on the first serve after a restart, then at most every
-`ARANGO_CYPHER_SCHEMA_RECHECK_S` seconds per database and graph (default
+`ARANGO_CYPHER_SCHEMA_RECHECK_S` seconds per database (and user, as above) and graph (default
 300; 0 turns it off). A recheck is `get_mapping(revalidate=True)`: it compares
 the live fingerprints with the cached schema's even inside the cache TTL. It
 re-analyzes only when the shape changed, refreshes statistics when only counts

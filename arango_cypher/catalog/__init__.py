@@ -34,6 +34,7 @@ from .sync import (
 from .warm import (
     is_warming,
     schedule_warm,
+    warm_scope,
 )
 
 __all__ = [
@@ -41,6 +42,7 @@ __all__ = [
     "DatabaseEntry",
     "SyncResult",
     "is_warming",
+    "warm_scope",
     "load_registry",
     "schedule_warm",
     "sync_entry",

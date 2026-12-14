@@ -41,15 +41,34 @@ _inflight: set[str] = set()
 _lock = threading.Lock()
 
 
-def _warm_key(db_name: str, graph_name: str | None) -> str:
-    """Stable per-target key mirroring the catalog cache's (db, graph) scoping."""
-    return f"{db_name}::{graph_name or ''}"
+def _warm_key(scope: str, graph_name: str | None) -> str:
+    """Stable per-target key mirroring the schema cache's (scope, graph) slots."""
+    return f"{scope}::{graph_name or ''}"
 
 
-def is_warming(db_name: str, graph_name: str | None = None) -> bool:
-    """Return whether a background warm is currently in flight for the target."""
+def warm_scope(db: StandardDatabase) -> str:
+    """What a warm of *db* is keyed by: the schema cache's server, user and
+    database (:func:`schema_acquire.schema_scope_key`), or the database name
+    when that is unknown. Keyed by name alone, a warm of one server's database
+    reported another server's database of the same name as warming."""
+    from ..schema_acquire import schema_scope_key
+
+    scope = schema_scope_key(db)
+    if scope:
+        return scope
+    try:
+        return db.name or ""
+    except Exception:  # noqa: BLE001 - a handle without a resolvable name is unusable
+        return ""
+
+
+def is_warming(target: StandardDatabase | str, graph_name: str | None = None) -> bool:
+    """Return whether a background warm is currently in flight for the target:
+    a database handle, or a scope string as :func:`warm_scope` gives it (a
+    database name for a handle whose server and user are unknown)."""
+    scope = target if isinstance(target, str) else warm_scope(target)
     with _lock:
-        return _warm_key(db_name, graph_name) in _inflight
+        return _warm_key(scope, graph_name) in _inflight
 
 
 def schedule_warm(
@@ -78,7 +97,7 @@ def schedule_warm(
     if not db_name:
         return False
 
-    key = _warm_key(db_name, graph_name)
+    key = _warm_key(warm_scope(db) or db_name, graph_name)
     with _lock:
         if key in _inflight:
             return False

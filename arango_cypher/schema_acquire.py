@@ -11,12 +11,15 @@ Provides three tiers of mapping acquisition:
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
+
+import jwt
 
 # Upstream fingerprint primitives (arangodb-schema-analyzer >= 0.3.0) are
 # imported lazily inside :func:`_shape_fingerprint` / :func:`_full_fingerprint`.
@@ -93,7 +96,8 @@ def _default_min_type_value_count() -> int:
         return 0
 
 
-# In-memory fast path: (bundle, ts, shape_fp, full_fp) keyed by db name + cache key.
+# In-memory fast path: (bundle, ts, shape_fp, full_fp), keyed by
+# :func:`_cache_key` (server, user and database) plus the graph scope.
 _mapping_cache: dict[str, tuple[MappingBundle, float, str, str]] = {}
 
 # Operational counter — incremented every time `_build_fresh_bundle` falls
@@ -228,16 +232,68 @@ def _bundle_needs_reacquire(bundle: MappingBundle) -> bool:
     return True
 
 
-def _cache_key(db: StandardDatabase) -> str:
-    """Stable cache key: database name only. Used as the dict key.
+def _connection_identity(db: StandardDatabase) -> tuple[str, str] | None:
+    """The server and the user a database handle talks to and as, or ``None``.
 
-    The actual staleness check is done via :func:`_shape_fingerprint` and
-    :func:`_full_fingerprint` which inspect the live collection set.
+    The server is the handle's host list. The user is the basic-auth
+    username, or, for a JWT handle (a platform login, or a token minted for
+    background work), the token's ``preferred_username``; a token without one
+    is a server superuser token. python-arango exposes the hosts and the
+    bearer header only as private attributes, so a version that renames them
+    yields ``None``, which turns the in-memory tier off rather than sharing it
+    (``tests/test_schema_cache_scope.py`` pins the attributes).
     """
     try:
-        return db.name
-    except Exception:
+        conn = db.conn
+        hosts = getattr(conn, "_hosts", None)
+        user = db.username
+    except Exception:  # noqa: BLE001 - an unusable handle has no identity
+        return None
+    if not hosts or not all(isinstance(h, str) for h in hosts):
+        return None
+    endpoint = ",".join(sorted(h.rstrip("/") for h in hosts))
+    if not user:
+        header = getattr(conn, "_auth_header", None)
+        if not (isinstance(header, str) and header[:7].lower() == "bearer "):
+            return None
+        try:
+            # The server checked the signature when the handle was opened;
+            # this only reads whose token it is.
+            claims = jwt.decode(header[7:], options={"verify_signature": False})
+        except jwt.PyJWTError:
+            return None
+        user = claims.get("preferred_username") or ("\x00superuser" if claims.get("server_id") else None)
+    if not isinstance(user, str) or not user:
+        return None
+    return endpoint, user
+
+
+def _cache_key(db: StandardDatabase) -> str:
+    """The in-memory cache key: the server, the user and the database.
+
+    The service connects wherever ``/connect`` says and as whoever logs in, so
+    a mapping is shared only by sessions of one user on one database of one
+    server: keyed by database name alone, a session got another server's
+    schema for a database of the same name, or a schema built by a user who
+    can read collections it cannot. Empty when the identity is unknown, which
+    turns the in-memory tier off for that handle; the persistent tier, read
+    with the handle's own credentials, still applies. Staleness is checked
+    separately (:func:`_shape_fingerprint`, :func:`_full_fingerprint`).
+    """
+    try:
+        name = db.name
+    except Exception:  # noqa: BLE001 - an unusable handle has no identity
         return ""
+    identity = _connection_identity(db)
+    if not name or identity is None:
+        return ""
+    return json.dumps([identity[0], identity[1], name], ensure_ascii=False)
+
+
+def schema_scope_key(db: StandardDatabase) -> str:
+    """The key the schema caches use for *db*'s server, user and database
+    (empty when unknown). Background warm bookkeeping keys on it too."""
+    return _cache_key(db)
 
 
 # Characters legal in an ArangoDB document ``_key`` are a superset of what a
@@ -254,10 +310,12 @@ def _graph_scoped_cache_key(base: str, graph_name: str | None) -> str:
     named graph — and the unscoped view — gets an independent cache slot and
     they never alias one another.
     """
-    if not graph_name:
+    if not graph_name or not base:
+        # No base (unknown identity): no slot either, never one shared by
+        # every unknown handle.
         return base
     safe = _GRAPH_KEY_SAFE_RE.sub("_", graph_name)
-    return f"{base}::graph::{safe}" if base else f"graph::{safe}"
+    return f"{base}::graph::{safe}"
 
 
 def graph_collections(db: StandardDatabase, graph_name: str) -> tuple[set[str], set[str]]:
@@ -2245,11 +2303,11 @@ def _fresh_cached_bundle(
     ``ttl_seconds == 0`` disables the fast-path entirely (always returns
     ``None``), restoring the pre-TTL fingerprint-on-every-call behaviour.
     """
-    if ttl_seconds <= 0 or not key:
+    if ttl_seconds <= 0:
         return None
 
     now = time.time()
-    mem = _mapping_cache.get(key)
+    mem = _mapping_cache.get(key) if key else None
     if mem is not None:
         bundle, ts, _shape_fp, _full_fp = mem
         if (now - ts) < ttl_seconds and not _bundle_needs_reacquire(bundle):
@@ -2269,7 +2327,8 @@ def _fresh_cached_bundle(
     # Hydrate the in-memory tier so the next call in this process skips the
     # persistent round-trip too. Use the persisted timestamp's age to seed a
     # consistent expiry rather than resetting the clock on every read.
-    _mapping_cache[key] = (bundle, now - age, shape_fp, full_fp)
+    if key:
+        _mapping_cache[key] = (bundle, now - age, shape_fp, full_fp)
     logger.debug("Schema cache fast-path (persistent) for %s; age %.1fs", key, age)
     return bundle
 
@@ -2284,13 +2343,13 @@ def _read_cached_slot(
 
     Returns the cached bundle, or ``None`` on a miss. On a persistent-tier hit
     the in-memory tier is hydrated so subsequent reads in this process skip the
-    persistent round-trip. Never builds or fingerprints — pure read.
+    persistent round-trip. Never builds or fingerprints — pure read. With no
+    *mem_key* (identity unknown) only the persistent tier is read.
     """
-    if not mem_key:
-        return None
-    mem = _mapping_cache.get(mem_key)
-    if mem is not None:
-        return mem[0]
+    if mem_key:
+        mem = _mapping_cache.get(mem_key)
+        if mem is not None:
+            return mem[0]
     if not cache_collection:
         return None
     persistent = ArangoSchemaCache(collection_name=cache_collection, cache_key=persistent_cache_key)
@@ -2298,7 +2357,8 @@ def _read_cached_slot(
     if hit is None:
         return None
     bundle, shape_fp, full_fp = hit
-    _mapping_cache[mem_key] = (bundle, time.time(), shape_fp, full_fp)
+    if mem_key:
+        _mapping_cache[mem_key] = (bundle, time.time(), shape_fp, full_fp)
     return bundle
 
 
@@ -2338,8 +2398,6 @@ def read_cached_mapping(
     """
     base_key = _cache_key(db)
     key = _graph_scoped_cache_key(base_key, graph_name)
-    if not key:
-        return None
 
     persistent_key = _graph_scoped_cache_key(cache_key, graph_name)
     bundle = _read_cached_slot(db, key, cache_collection, persistent_key)
@@ -2442,7 +2500,7 @@ def get_mapping(
     shape_fp = _shape_fingerprint(db, cache_collection=_fp_exclude)
     full_fp = _full_fingerprint(db, cache_collection=_fp_exclude)
 
-    if not force_refresh and key:
+    if not force_refresh:
         cached = _lookup_cache(db, key, persistent)
         if cached is not None:
             bundle, cached_shape, cached_full = cached
@@ -2481,8 +2539,7 @@ def get_mapping(
         cache_collection=cache_collection,
     )
     bundle = _safe_refresh_statistics(db, bundle)
-    if key:
-        _save_cache(db, key, bundle, shape_fp, full_fp, persistent)
+    _save_cache(db, key, bundle, shape_fp, full_fp, persistent)
     return bundle
 
 
@@ -2621,7 +2678,7 @@ def _lookup_cache(
     Hydrates the in-memory cache from the persistent cache on hit so the
     next call in this process skips the DB roundtrip.
     """
-    mem = _mapping_cache.get(key)
+    mem = _mapping_cache.get(key) if key else None
     if mem is not None:
         bundle, _ts, shape_fp, full_fp = mem
         return bundle, shape_fp, full_fp
@@ -2631,7 +2688,8 @@ def _lookup_cache(
     if hit is None:
         return None
     bundle, shape_fp, full_fp = hit
-    _mapping_cache[key] = (bundle, time.time(), shape_fp, full_fp)
+    if key:
+        _mapping_cache[key] = (bundle, time.time(), shape_fp, full_fp)
     return bundle, shape_fp, full_fp
 
 
@@ -2643,8 +2701,10 @@ def _save_cache(
     full_fp: str,
     persistent: ArangoSchemaCache | None,
 ) -> None:
-    """Write to both cache tiers. Persistent failure is non-fatal."""
-    _mapping_cache[key] = (bundle, time.time(), shape_fp, full_fp)
+    """Write to both cache tiers (the in-memory one only with a *key*).
+    Persistent failure is non-fatal."""
+    if key:
+        _mapping_cache[key] = (bundle, time.time(), shape_fp, full_fp)
     if persistent is not None:
         persistent.set(
             db,

@@ -48,10 +48,12 @@ def _recheck_interval_s() -> float:
         return _DEFAULT_RECHECK_S
 
 
-def _note_fresh(db_name: str, graph_name: str | None) -> None:
+def _note_fresh(db: Any, graph_name: str | None) -> None:
     """Record that this schema was just analyzed (no recheck needed yet)."""
+    from ...catalog.warm import warm_scope
+
     with _recheck_lock:
-        _last_recheck[(db_name, graph_name or "")] = time.monotonic()
+        _last_recheck[(warm_scope(db), graph_name or "")] = time.monotonic()
 
 
 def _maybe_recheck(session: _Session, graph_name: str | None) -> bool:
@@ -66,15 +68,15 @@ def _maybe_recheck(session: _Session, graph_name: str | None) -> bool:
     if the shape changed. It runs on the first serve after a restart, then at
     most every ``ARANGO_CYPHER_SCHEMA_RECHECK_S`` seconds per database.
     """
-    from ...catalog.warm import is_warming, schedule_warm
+    from ...catalog.warm import is_warming, schedule_warm, warm_scope
 
-    db_name = session.db.name
-    if is_warming(db_name, graph_name):
+    scope = warm_scope(session.db)
+    if is_warming(scope, graph_name):
         return True
     interval = _recheck_interval_s()
     if interval <= 0:
         return False
-    key = (db_name, graph_name or "")
+    key = (scope, graph_name or "")
     now = time.monotonic()
     with _recheck_lock:
         last = _last_recheck.get(key)
@@ -92,7 +94,7 @@ def _schedule_session_warm(session: _Session, graph_name: str | None) -> bool:
     """
     from ...catalog.warm import is_warming, schedule_warm
 
-    if is_warming(session.db.name, graph_name):
+    if is_warming(session.db, graph_name):
         return False
     return schedule_warm(background_database(session), graph_name)
 
@@ -264,7 +266,7 @@ def schema_introspect(
     rechecking = False
     if force:
         bundle = _get_mapping(db, force_refresh=True, graph_name=graph_name)
-        _note_fresh(db.name, graph_name)
+        _note_fresh(db, graph_name)
     else:
         bundle = _read_cached(db, graph_name=graph_name)
         if bundle is not None:

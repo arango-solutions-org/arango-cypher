@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any
 from unittest.mock import MagicMock, PropertyMock, patch
@@ -18,6 +19,7 @@ from arango_cypher.schema_acquire import (
     classify_schema,
     get_mapping,
 )
+from tests.helpers.db_identity import with_identity
 
 # ---------------------------------------------------------------------------
 # Helpers — mock db factories
@@ -31,7 +33,7 @@ def _make_mock_db(
     docs_by_collection: dict[str, list[dict[str, Any]]] | None = None,
 ) -> MagicMock:
     """Build a mock StandardDatabase with controllable collections() and aql.execute()."""
-    db = MagicMock()
+    db = with_identity(MagicMock())
 
     cols: list[dict[str, Any]] = []
     for name in doc_collections or []:
@@ -490,7 +492,7 @@ class TestCaching:
         k1 = _cache_key(db)
         k2 = _cache_key(db)
         assert k1 == k2
-        assert k1 == "testdb"
+        assert "testdb" in k1
 
 
 # ---------------------------------------------------------------------------
@@ -504,16 +506,16 @@ class TestCacheKey:
         type(db).name = PropertyMock(side_effect=Exception("fail"))
         assert _cache_key(db) == ""
 
-    def test_returns_db_name(self):
-        db = MagicMock()
+    def test_names_the_server_user_and_database(self):
+        db = with_identity(MagicMock(), host="http://h1:8529", user="alice")
         db.name = "testdb"
-        assert _cache_key(db) == "testdb"
+        assert json.loads(_cache_key(db)) == ["http://h1:8529", "alice", "testdb"]
 
     def test_different_db_names_produce_different_keys(self):
-        db1 = MagicMock()
+        db1 = with_identity(MagicMock())
         db1.name = "db_alpha"
 
-        db2 = MagicMock()
+        db2 = with_identity(MagicMock())
         db2.name = "db_beta"
 
         assert _cache_key(db1) != _cache_key(db2)

@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from arango_cypher.schema_acquire import _mapping_cache
 from arango_cypher.service import _get_session, _Session, app
+from tests.helpers.db_identity import with_identity
 
 client = TestClient(app)
 
@@ -75,7 +76,7 @@ class _MutableFakeDb:
         self.indexes = dict(indexes)
         self.store: dict[str, _FakeCollection] = {}
 
-        db = MagicMock()
+        db = with_identity(MagicMock())
         db.name = "testdb"
         db.collections.side_effect = lambda: list(self._collections)
 
