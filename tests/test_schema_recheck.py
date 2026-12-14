@@ -8,6 +8,7 @@ same signatures (``arango_cypher/catalog/warm.py``).
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -18,6 +19,9 @@ from arango_cypher.service.routes import schema as schema_routes
 
 class _Db:
     name = "IAM"
+    # As on a python-arango handle (tests/helpers/db_identity.py).
+    conn = SimpleNamespace(_hosts=["http://localhost:8529"])
+    username = "root"
 
 
 class _Session:
@@ -53,7 +57,7 @@ def test_the_first_serve_rechecks_then_waits_for_the_interval(
 
 
 def test_a_fresh_analysis_postpones_the_recheck(scheduled: list[dict[str, Any]]) -> None:
-    schema_routes._note_fresh("IAM", None)
+    schema_routes._note_fresh(_Db(), None)
     assert schema_routes._maybe_recheck(_Session(), None) is False
     assert scheduled == []
 

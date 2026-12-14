@@ -22,6 +22,7 @@ import pytest
 from arango_query_core import CoreError, MappingBundle
 
 from arango_cypher import schema_acquire as sa
+from tests.helpers.db_identity import with_identity
 
 
 def _full_bundle() -> MappingBundle:
@@ -123,7 +124,7 @@ class TestGetMappingGraphScoping:
         sa._mapping_cache.clear()
 
     def _patch(self, monkeypatch: pytest.MonkeyPatch) -> Any:
-        db = MagicMock()
+        db = with_identity(MagicMock())
         db.name = "testdb"
         # Keyword-tolerant to mirror the real signatures, which take
         # ``cache_collection`` so the fingerprint excludes whichever cache
@@ -149,11 +150,12 @@ class TestGetMappingGraphScoping:
         db = self._patch(monkeypatch)
         sa.get_mapping(db, cache_collection=None)
         sa.get_mapping(db, cache_collection=None, graph_name="G")
-        assert "testdb" in sa._mapping_cache
-        assert "testdb::graph::G" in sa._mapping_cache
+        key = sa._cache_key(db)
+        assert key in sa._mapping_cache
+        assert f"{key}::graph::G" in sa._mapping_cache
         # The two slots hold different (scoped vs full) bundles.
-        full_bundle = sa._mapping_cache["testdb"][0]
-        scoped_bundle = sa._mapping_cache["testdb::graph::G"][0]
+        full_bundle = sa._mapping_cache[key][0]
+        scoped_bundle = sa._mapping_cache[f"{key}::graph::G"][0]
         assert set(full_bundle.physical_mapping["entities"]) == {"Node", "Chunk"}
         assert set(scoped_bundle.physical_mapping["entities"]) == {"Node"}
 
@@ -171,7 +173,7 @@ class TestReadCachedMappingGraphScoping:
         sa._mapping_cache.clear()
 
     def _db(self) -> Any:
-        db = MagicMock()
+        db = with_identity(MagicMock())
         db.name = "testdb"
         return db
 
@@ -302,7 +304,7 @@ class TestScopePrefersEmbeddedMembership:
         sa._mapping_cache.clear()
 
     def _db(self) -> Any:
-        db = MagicMock()
+        db = with_identity(MagicMock())
         db.name = "testdb"
         return db
 
