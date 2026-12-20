@@ -2326,7 +2326,10 @@ out of band by a sidecar; the service only ever *reads* the result.
   stored in the file (`configs/catalog.yml` is gitignored; `catalog.example.yml`
   is the committed template). When no file exists, a single entry is built from
   the standard `ARANGO_URL` / `ARANGO_DB` / `ARANGO_USER` / `ARANGO_PASSWORD`
-  variables so the sidecar works out of the box.
+  variables so the sidecar works out of the box. `verify_ssl`
+  (`ARANGO_VERIFY_SSL`) is the TLS certificate check, passed to python-arango
+  as the client's `verify_override`; `db(verify=True)` (a server request on
+  opening) is always on.
 - **Sync** (`sync.py`): `sync_once` runs one pass; `sync_forever` loops with an
   event-interruptible sleep; `sync_entry` syncs a database's whole-DB mapping
   plus each configured graph scope. Each target calls the existing

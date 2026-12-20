@@ -62,15 +62,26 @@ def _connect(entry: DatabaseEntry) -> StandardDatabase:
 
     Imported lazily so importing the catalog package does not hard-require the
     ``arango`` driver in environments that only consume the registry types.
+
+    ``verify_ssl`` is the TLS certificate check, which python-arango takes as
+    the client's ``verify_override``. ``db(verify=True)`` is a different thing,
+    a request to the server on opening, so an unreachable server or bad
+    credentials fail here, once per entry, rather than on every target.
     """
     from arango import ArangoClient
 
-    client = ArangoClient(hosts=entry.url)
+    if not entry.verify_ssl:
+        logger.warning(
+            "Catalog sync: TLS certificates are not verified for %s (%s): verify_ssl is false",
+            entry.name,
+            entry.url,
+        )
+    client = ArangoClient(hosts=entry.url, verify_override=entry.verify_ssl)
     return client.db(
         entry.database,
         username=entry.username,
         password=entry.password,
-        verify=entry.verify_ssl,
+        verify=True,
     )
 
 

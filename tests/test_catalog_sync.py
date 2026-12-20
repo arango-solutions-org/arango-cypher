@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+from typing import Any
+
+import pytest
 from arango_query_core import MappingBundle, MappingSource
 
 import arango_cypher.catalog.sync as sync_mod
@@ -112,3 +116,81 @@ class TestSyncOnce:
     def test_empty_registry_returns_empty(self):
         registry = CatalogRegistry(databases=(), source="empty")
         assert sync_once(registry) == []
+
+
+class _RecordingClient:
+    """Stands in for ``arango.ArangoClient``; the signatures mirror the real
+    ``__init__`` (``hosts`` first, ``verify_override`` among the options) and
+    ``db`` (``verify`` asks for a request to the server on opening)."""
+
+    instances: list[_RecordingClient] = []
+
+    def __init__(
+        self,
+        hosts: str | list[str] = "http://127.0.0.1:8529",
+        verify_override: bool | str | None = None,
+        **_kwargs: Any,
+    ):
+        self.hosts = hosts
+        self.verify_override = verify_override
+        self.opened: list[dict[str, Any]] = []
+        _RecordingClient.instances.append(self)
+
+    def db(
+        self,
+        name: str = "_system",
+        username: str = "root",
+        password: str = "",
+        verify: bool = False,
+        auth_method: str = "basic",
+        user_token: str | None = None,
+        superuser_token: str | None = None,
+    ) -> object:
+        self.opened.append({"name": name, "username": username, "verify": verify})
+        return object()
+
+
+@pytest.fixture
+def recording_client(monkeypatch: pytest.MonkeyPatch) -> type[_RecordingClient]:
+    _RecordingClient.instances = []
+    monkeypatch.setattr("arango.ArangoClient", _RecordingClient)
+    return _RecordingClient
+
+
+def _entry_with(verify_ssl: bool) -> DatabaseEntry:
+    return DatabaseEntry(
+        name="kg",
+        url="https://host/",
+        database="KG",
+        username="root",
+        password="pw",
+        verify_ssl=verify_ssl,
+    )
+
+
+class TestConnectTls:
+    @pytest.mark.parametrize("verify_ssl", [True, False])
+    def test_verify_ssl_is_the_tls_check(self, recording_client, verify_ssl: bool) -> None:
+        # Before: verify_ssl went to db(verify=...), which only decides whether
+        # to call the server on opening, so verify_ssl=false never turned the
+        # certificate check off.
+        sync_mod._connect(_entry_with(verify_ssl))
+        (client,) = recording_client.instances
+        assert client.hosts == "https://host/"
+        assert client.verify_override is verify_ssl
+
+    @pytest.mark.parametrize("verify_ssl", [True, False])
+    def test_server_is_always_checked_on_opening(self, recording_client, verify_ssl: bool) -> None:
+        sync_mod._connect(_entry_with(verify_ssl))
+        (client,) = recording_client.instances
+        assert client.opened == [{"name": "KG", "username": "root", "verify": True}]
+
+    def test_unverified_tls_is_logged(self, recording_client, caplog) -> None:
+        with caplog.at_level(logging.WARNING, logger=sync_mod.logger.name):
+            sync_mod._connect(_entry_with(False))
+        assert any("not verified" in r.getMessage() and "kg" in r.getMessage() for r in caplog.records)
+
+    def test_verified_tls_logs_nothing(self, recording_client, caplog) -> None:
+        with caplog.at_level(logging.WARNING, logger=sync_mod.logger.name):
+            sync_mod._connect(_entry_with(True))
+        assert not caplog.records
