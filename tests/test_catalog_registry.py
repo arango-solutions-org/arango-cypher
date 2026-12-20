@@ -170,6 +170,65 @@ class TestEnvFallback:
         assert reg.databases[0].verify_ssl is False
 
 
+class TestAuthMethod:
+    def _yaml(self, tmp_path, extra: str = "", url: str = "https://host/"):
+        return _write(
+            tmp_path,
+            f"""
+            databases:
+              - name: kg
+                url: {url}
+                database: KG
+                username: root
+                password: pw
+                {extra}
+            """,
+        )
+
+    def test_default_is_by_scheme(self, tmp_path):
+        https = load_registry(self._yaml(tmp_path)).databases[0]
+        assert https.auth_method is None
+        assert https.resolved_auth_method() == "jwt"
+        http = load_registry(self._yaml(tmp_path, url="http://localhost:8529")).databases[0]
+        assert http.resolved_auth_method() == "basic"
+
+    @pytest.mark.parametrize(("value", "expected"), [("basic", "basic"), ("JWT", "jwt"), (" jwt ", "jwt")])
+    def test_configured_value_wins(self, tmp_path, value, expected):
+        entry = load_registry(self._yaml(tmp_path, f'auth_method: "{value}"')).databases[0]
+        assert entry.auth_method == expected
+        assert entry.resolved_auth_method() == expected
+
+    def test_blank_value_means_default(self, tmp_path):
+        entry = load_registry(self._yaml(tmp_path, 'auth_method: ""')).databases[0]
+        assert entry.auth_method is None
+        assert entry.resolved_auth_method() == "jwt"
+
+    @pytest.mark.parametrize("value", ['"token"', "true", "[jwt]"])
+    def test_invalid_value_is_a_config_error(self, tmp_path, value):
+        with pytest.raises(CatalogConfigError, match="auth_method"):
+            load_registry(self._yaml(tmp_path, f"auth_method: {value}"))
+
+    def test_env_fallback_reads_arango_auth_method(self, monkeypatch):
+        monkeypatch.setenv("ARANGO_URL", "https://h/")
+        monkeypatch.setenv("ARANGO_DB", "KG")
+        monkeypatch.setenv("ARANGO_PASSWORD", "pw")
+        monkeypatch.setenv("ARANGO_AUTH_METHOD", "basic")
+        assert _registry_from_env().databases[0].resolved_auth_method() == "basic"
+        monkeypatch.delenv("ARANGO_AUTH_METHOD")
+        assert _registry_from_env().databases[0].resolved_auth_method() == "jwt"
+
+    def test_env_fallback_rejects_an_invalid_value(self, monkeypatch):
+        monkeypatch.setenv("ARANGO_URL", "https://h/")
+        monkeypatch.setenv("ARANGO_DB", "KG")
+        monkeypatch.setenv("ARANGO_AUTH_METHOD", "token")
+        with pytest.raises(CatalogConfigError, match="ARANGO_AUTH_METHOD"):
+            _registry_from_env()
+
+    def test_redacted_shows_the_method_used(self):
+        e = DatabaseEntry(name="kg", url="https://h/", database="KG", username="root", password="x")
+        assert e.redacted()["auth_method"] == "jwt"
+
+
 def test_redacted_hides_password():
     e = DatabaseEntry(name="kg", url="u", database="KG", username="root", password="secret")
     red = e.redacted()

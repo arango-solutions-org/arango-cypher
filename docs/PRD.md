@@ -278,9 +278,11 @@ Also exposed: `nl_to_cypher` / `nl_to_aql`, `get_mapping` / `describe_schema_cha
 `translate`, `run`, `mapping`, `doctor`, `synthbank` and `mine-examples` subcommands
 (Typer + Rich, via the `[cli]` extra). Commands that connect take explicit
 `--host`/`--port` first, else `ARANGO_URL` (so HTTPS clusters are reachable), else
-`ARANGO_HOST`/`ARANGO_PORT`; they authenticate with JWT over HTTPS (platform
-clusters refuse HTTP Basic) and Basic over HTTP, overridable with
-`ARANGO_AUTH_METHOD`.
+`ARANGO_HOST`/`ARANGO_PORT`; they authenticate with JWT over HTTPS (the
+password is exchanged once for a token) and Basic over HTTP, overridable with
+`ARANGO_AUTH_METHOD`. The catalog process uses the same rule
+(`_env.arango_auth_method`), with a per-entry `auth_method` in
+`configs/catalog.yml`.
 
 ### 6.3 HTTP service (FastAPI)
 
@@ -546,7 +548,9 @@ The catalog process (`scripts/catalog_sync.py`) reads its databases from
 `configs/catalog.yml`, or from the `ARANGO_*` variables when there is no file.
 An entry's `verify_ssl` (`ARANGO_VERIFY_SSL`, default true) is the TLS
 certificate check on that connection; false, for a self-signed server, logs a
-warning. Each entry is checked against the server when it is opened, so an
+warning. An entry signs in as the CLI does: JWT over HTTPS, Basic over HTTP,
+unless its `auth_method` (`ARANGO_AUTH_METHOD` for the environment entry) says
+`basic` or `jwt`; any other value is a configuration error. Each entry is checked against the server when it is opened, so an
 unreachable server or bad credentials fail once for the entry.
 
 **Service collections are not user data.** arango-cypher-py and

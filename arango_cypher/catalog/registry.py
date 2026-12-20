@@ -22,6 +22,7 @@ YAML shape (see ``configs/catalog.example.yml``)::
         username: root            # or username_env: ARANGO_USER
         password_env: ARANGO_PASSWORD
         verify_ssl: true
+        auth_method: jwt          # optional; default jwt for https, basic for http
         graphs: [FinReflectKG]    # optional named-graph scopes to also warm
 """
 
@@ -32,6 +33,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from .._env import AUTH_METHODS, arango_auth_method
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +63,13 @@ class DatabaseEntry:
     password: str
     verify_ssl: bool = True
     graphs: tuple[str, ...] = ()
+    # ``"basic"`` or ``"jwt"``; ``None`` decides by the URL's scheme
+    # (see :func:`arango_cypher._env.arango_auth_method`).
+    auth_method: str | None = None
+
+    def resolved_auth_method(self) -> str:
+        """How the sync signs in to this entry: ``"jwt"`` or ``"basic"``."""
+        return arango_auth_method(self.url, self.auth_method)
 
     def redacted(self) -> dict[str, Any]:
         """Loggable view with the password removed."""
@@ -69,6 +79,7 @@ class DatabaseEntry:
             "database": self.database,
             "username": self.username,
             "verify_ssl": self.verify_ssl,
+            "auth_method": self.resolved_auth_method(),
             "graphs": list(self.graphs),
             "password": "***" if self.password else "",
         }
@@ -110,6 +121,22 @@ def _resolve_secret(*, literal: Any, env_name: Any, what: str, entry_name: str) 
     return ""
 
 
+def _auth_method_setting(value: Any, what: str) -> str | None:
+    """A configured ``basic``/``jwt`` (normalised), ``None`` when unset or
+    blank; anything else is a configuration error rather than a silent
+    fallback to the default."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise CatalogConfigError(f"{what} must be one of {', '.join(AUTH_METHODS)}")
+    method = value.strip().lower()
+    if not method:
+        return None
+    if method not in AUTH_METHODS:
+        raise CatalogConfigError(f"{what} must be one of {', '.join(AUTH_METHODS)}, got {value!r}")
+    return method
+
+
 def _entry_from_dict(raw: dict[str, Any]) -> DatabaseEntry:
     if not isinstance(raw, dict):
         raise CatalogConfigError(f"database entry must be a mapping, got {type(raw).__name__}")
@@ -145,6 +172,8 @@ def _entry_from_dict(raw: dict[str, Any]) -> DatabaseEntry:
     if not isinstance(verify_ssl, bool):
         raise CatalogConfigError(f"database {name!r}: 'verify_ssl' must be a boolean")
 
+    auth_method = _auth_method_setting(raw.get("auth_method"), f"database {name!r}: 'auth_method'")
+
     return DatabaseEntry(
         name=str(name or database),
         url=url,
@@ -153,6 +182,7 @@ def _entry_from_dict(raw: dict[str, Any]) -> DatabaseEntry:
         password=password,
         verify_ssl=verify_ssl,
         graphs=graphs,
+        auth_method=auth_method,
     )
 
 
@@ -177,6 +207,7 @@ def _registry_from_env() -> CatalogRegistry:
         username=os.environ.get("ARANGO_USER", "root"),
         password=read_arango_password(caller="arango_cypher.catalog"),
         verify_ssl=verify_ssl,
+        auth_method=_auth_method_setting(os.environ.get("ARANGO_AUTH_METHOD"), "ARANGO_AUTH_METHOD"),
     )
     return CatalogRegistry(databases=(entry,), source="env")
 

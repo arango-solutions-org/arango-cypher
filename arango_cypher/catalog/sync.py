@@ -67,6 +67,9 @@ def _connect(entry: DatabaseEntry) -> StandardDatabase:
     the client's ``verify_override``. ``db(verify=True)`` is a different thing,
     a request to the server on opening, so an unreachable server or bad
     credentials fail here, once per entry, rather than on every target.
+
+    HTTPS entries sign in with a token by default, the same rule as the CLI
+    (``auth_method``, see :meth:`DatabaseEntry.resolved_auth_method`).
     """
     from arango import ArangoClient
 
@@ -82,6 +85,7 @@ def _connect(entry: DatabaseEntry) -> StandardDatabase:
         username=entry.username,
         password=entry.password,
         verify=True,
+        auth_method=entry.resolved_auth_method(),
     )
 
 

@@ -2329,7 +2329,9 @@ out of band by a sidecar; the service only ever *reads* the result.
   variables so the sidecar works out of the box. `verify_ssl`
   (`ARANGO_VERIFY_SSL`) is the TLS certificate check, passed to python-arango
   as the client's `verify_override`; `db(verify=True)` (a server request on
-  opening) is always on.
+  opening) is always on. `auth_method` (`basic`/`jwt`; `ARANGO_AUTH_METHOD` for
+  the environment entry) defaults by scheme, JWT over HTTPS, the CLI's rule
+  (`_env.arango_auth_method`); any other value is a `CatalogConfigError`.
 - **Sync** (`sync.py`): `sync_once` runs one pass; `sync_forever` loops with an
   event-interruptible sleep; `sync_entry` syncs a database's whole-DB mapping
   plus each configured graph scope. Each target calls the existing

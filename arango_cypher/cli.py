@@ -15,7 +15,7 @@ from rich.console import Console
 from rich.syntax import Syntax
 from rich.table import Table
 
-from ._env import read_arango_password
+from ._env import arango_auth_method, read_arango_password
 
 app = typer.Typer(
     name="arango-cypher-py",
@@ -81,9 +81,9 @@ def _connection_target(host: str | None, port: int | None) -> tuple[str, str]:
     Explicit ``--host`` / ``--port`` win, as they always have. Otherwise
     ``ARANGO_URL`` — the variable the service and the deploy tooling read —
     names the coordinator, so an HTTPS cluster is reachable at all (the old
-    ``http://host:port`` form never was). Auth is JWT for HTTPS (platform
-    clusters such as prod.demo refuse HTTP Basic) and Basic for HTTP;
-    ``ARANGO_AUTH_METHOD=basic|jwt`` overrides.
+    ``http://host:port`` form never was). Auth is JWT for HTTPS and Basic for
+    HTTP; ``ARANGO_AUTH_METHOD=basic|jwt`` overrides (see
+    :func:`arango_cypher._env.arango_auth_method`).
     """
     if host or port:
         url = f"http://{host or os.getenv('ARANGO_HOST', 'localhost')}:{port or int(os.getenv('ARANGO_PORT', '8529'))}"
@@ -91,10 +91,7 @@ def _connection_target(host: str | None, port: int | None) -> tuple[str, str]:
         url = os.getenv("ARANGO_URL", "").strip() or (
             f"http://{os.getenv('ARANGO_HOST', 'localhost')}:{os.getenv('ARANGO_PORT', '8529')}"
         )
-    method = os.getenv("ARANGO_AUTH_METHOD", "").strip().lower()
-    if method not in ("basic", "jwt"):
-        method = "jwt" if url.lower().startswith("https://") else "basic"
-    return url.rstrip("/"), method
+    return url.rstrip("/"), arango_auth_method(url, os.getenv("ARANGO_AUTH_METHOD"))
 
 
 def _connect(
