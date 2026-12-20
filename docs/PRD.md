@@ -542,6 +542,13 @@ changed, and does nothing otherwise. A forced refresh counts as a fresh check.
 The response carries `rechecking` and `schema_hash`. The Workbench keeps
 polling while `rechecking` and swaps in the new schema when the hash changes.
 
+The catalog process (`scripts/catalog_sync.py`) reads its databases from
+`configs/catalog.yml`, or from the `ARANGO_*` variables when there is no file.
+An entry's `verify_ssl` (`ARANGO_VERIFY_SSL`, default true) is the TLS
+certificate check on that connection; false, for a self-signed server, logs a
+warning. Each entry is checked against the server when it is opened, so an
+unreachable server or bad credentials fail once for the entry.
+
 **Service collections are not user data.** arango-cypher-py and
 arango-sparql-py each keep a schema cache and mined examples in the databases
 they serve: `arango_cypher_schema_cache`, `arango_cypher_examples`,

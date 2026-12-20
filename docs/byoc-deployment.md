@@ -240,7 +240,7 @@ Set these in the Container Manager UI (preferred) or bundle a sanitized `.env`.
 | --- | --- |
 | `ARANGO_URL` / `ARANGO_ENDPOINT` | coordinator URL; both spellings accepted |
 | `ARANGO_DB`, `ARANGO_USER`, `ARANGO_PASSWORD` | omit to make the Workbench connect interactively |
-| `ARANGO_VERIFY_SSL` | `true` in production |
+| `ARANGO_VERIFY_SSL` | TLS certificate check for the catalog sync (`scripts/catalog_sync.py`) and the live tests only; `false` turns it off for a self-signed server. Default `true`. The service's own connections always check certificates. |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENROUTER_API_KEY` | required for the NL → Cypher path only |
 | `PORT`, `HOST`, `SERVICE_WORKERS` | uvicorn binding; the platform normally sets `PORT` |
 | `ROOT_PATH` | only for absolute generated URLs — see above |

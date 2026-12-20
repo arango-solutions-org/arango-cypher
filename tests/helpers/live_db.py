@@ -61,12 +61,13 @@ def require_live_db(database: str):
     except Exception as exc:  # noqa: BLE001
         pytest.skip(f"python-arango unavailable: {exc}")
 
-    client = ArangoClient(hosts=url)
+    # ARANGO_VERIFY_SSL is the TLS certificate check (``verify_override``);
+    # reachability is checked by the ``db.version()`` call below.
+    client = ArangoClient(hosts=url, verify_override=_verify_ssl())
     db = client.db(
         database,
         username=os.environ.get("ARANGO_USER", "root"),
         password=os.environ.get("ARANGO_PASSWORD", ""),
-        verify=_verify_ssl(),
     )
     try:
         db.version()
