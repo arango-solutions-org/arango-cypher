@@ -81,6 +81,24 @@ def read_arango_password(*, caller: str = "arango_cypher") -> str:
     return ""
 
 
+AUTH_METHODS = ("basic", "jwt")
+
+
+def arango_auth_method(url: str, override: str | None = None) -> str:
+    """How python-arango signs in to *url*: ``"jwt"`` or ``"basic"``.
+
+    *override* (``basic`` or ``jwt``, any case, surrounding space ignored)
+    wins; anything else falls through to the default by scheme. HTTPS gets
+    ``jwt``: python-arango exchanges the username and password for a token
+    once, at ``/_open/auth``, renews it, and sends the token rather than the
+    password on each request. Plain HTTP gets ``basic``.
+    """
+    method = (override or "").strip().lower()
+    if method in AUTH_METHODS:
+        return method
+    return "jwt" if url.strip().lower().startswith("https://") else "basic"
+
+
 def _reset_warning_state_for_tests() -> None:
     """Test-only hook to clear the once-per-process warning set.
 

@@ -146,7 +146,7 @@ class _RecordingClient:
         user_token: str | None = None,
         superuser_token: str | None = None,
     ) -> object:
-        self.opened.append({"name": name, "username": username, "verify": verify})
+        self.opened.append({"name": name, "username": username, "verify": verify, "auth_method": auth_method})
         return object()
 
 
@@ -157,14 +157,17 @@ def recording_client(monkeypatch: pytest.MonkeyPatch) -> type[_RecordingClient]:
     return _RecordingClient
 
 
-def _entry_with(verify_ssl: bool) -> DatabaseEntry:
+def _entry_with(
+    verify_ssl: bool = True, *, url: str = "https://host/", auth_method: str | None = None
+) -> DatabaseEntry:
     return DatabaseEntry(
         name="kg",
-        url="https://host/",
+        url=url,
         database="KG",
         username="root",
         password="pw",
         verify_ssl=verify_ssl,
+        auth_method=auth_method,
     )
 
 
@@ -183,7 +186,7 @@ class TestConnectTls:
     def test_server_is_always_checked_on_opening(self, recording_client, verify_ssl: bool) -> None:
         sync_mod._connect(_entry_with(verify_ssl))
         (client,) = recording_client.instances
-        assert client.opened == [{"name": "KG", "username": "root", "verify": True}]
+        assert client.opened == [{"name": "KG", "username": "root", "verify": True, "auth_method": "jwt"}]
 
     def test_unverified_tls_is_logged(self, recording_client, caplog) -> None:
         with caplog.at_level(logging.WARNING, logger=sync_mod.logger.name):
@@ -194,3 +197,20 @@ class TestConnectTls:
         with caplog.at_level(logging.WARNING, logger=sync_mod.logger.name):
             sync_mod._connect(_entry_with(True))
         assert not caplog.records
+
+
+class TestConnectAuth:
+    @pytest.mark.parametrize(
+        ("url", "auth_method", "expected"),
+        [
+            # Before: always basic, which platform clusters refuse over HTTPS.
+            ("https://host/", None, "jwt"),
+            ("http://localhost:8529", None, "basic"),
+            ("https://host/", "basic", "basic"),
+            ("http://localhost:8529", "jwt", "jwt"),
+        ],
+    )
+    def test_sign_in_method(self, recording_client, url, auth_method, expected) -> None:
+        sync_mod._connect(_entry_with(url=url, auth_method=auth_method))
+        (client,) = recording_client.instances
+        assert client.opened[0]["auth_method"] == expected

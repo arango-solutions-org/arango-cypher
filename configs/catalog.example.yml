@@ -26,6 +26,7 @@ databases:
     username: root                 # or: username_env: ARANGO_USER
     password_env: ARANGO_PASSWORD  # reads the password from $ARANGO_PASSWORD
     verify_ssl: true               # TLS certificate check; false for a self-signed server
+    # auth_method: jwt             # optional: jwt (token) or basic; default jwt for https, basic for http
     # Optional: also keep these named-graph scopes warm so scoped sessions
     # (GraphSelector) are served from cache too. Omit or leave empty for none.
     graphs:

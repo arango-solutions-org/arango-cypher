@@ -27,6 +27,8 @@ from typing import Any
 
 import pytest
 
+from arango_cypher._env import arango_auth_method
+
 # Server-side cap so a pathological query can never hang the suite. Every live
 # query here is LIMIT-bounded with an unlabeled/abundant endpoint and is
 # expected to finish well under a second, so this only fires on genuine trouble.
@@ -68,6 +70,7 @@ def require_live_db(database: str):
         database,
         username=os.environ.get("ARANGO_USER", "root"),
         password=os.environ.get("ARANGO_PASSWORD", ""),
+        auth_method=arango_auth_method(url, os.environ.get("ARANGO_AUTH_METHOD")),
     )
     try:
         db.version()
