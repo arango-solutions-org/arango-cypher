@@ -20,16 +20,15 @@ from typing import Any
 
 import pytest
 
-from arango_cypher import tenant_plan_validator as tpv
+from arango_cypher import tenant_plan_cache
 from arango_cypher.nl2cypher.tenant_scope import (
     EntityScope,
     EntityTenantRole,
     TenantScopeManifest,
 )
+from arango_cypher.tenant_plan_cache import CachedCertification, PlanCertificationCache
 from arango_cypher.tenant_plan_validator import (
     TenantScopeViolation,
-    _CachedCertification,
-    _PlanCertificationCache,
     plan_cache_stats,
     reset_plan_cache,
     validate_plan,
@@ -260,22 +259,22 @@ class TestPlanCacheIntegration:
 
 
 # ---------------------------------------------------------------------------
-# _PlanCertificationCache unit tests
+# PlanCertificationCache unit tests
 # ---------------------------------------------------------------------------
 
 
 class TestPlanCertificationCache:
-    def _cert(self, digest: str = "d") -> _CachedCertification:
-        return _CachedCertification(touches_tenant_data=True, plan_digest=digest)
+    def _cert(self, digest: str = "d") -> CachedCertification:
+        return CachedCertification(touches_tenant_data=True, plan_digest=digest)
 
     def test_maxsize_zero_disables(self):
-        cache = _PlanCertificationCache(maxsize=0, ttl_seconds=0)
+        cache = PlanCertificationCache(maxsize=0, ttl_seconds=0)
         assert cache.enabled is False
         cache.put("k", self._cert())
         assert cache.get("k") is None
 
     def test_lru_eviction(self):
-        cache = _PlanCertificationCache(maxsize=2, ttl_seconds=0)
+        cache = PlanCertificationCache(maxsize=2, ttl_seconds=0)
         cache.put("a", self._cert("a"))
         cache.put("b", self._cert("b"))
         cache.put("c", self._cert("c"))  # evicts "a" (least recently used)
@@ -284,7 +283,7 @@ class TestPlanCertificationCache:
         assert cache.get("c") is not None
 
     def test_lru_get_refreshes_recency(self):
-        cache = _PlanCertificationCache(maxsize=2, ttl_seconds=0)
+        cache = PlanCertificationCache(maxsize=2, ttl_seconds=0)
         cache.put("a", self._cert("a"))
         cache.put("b", self._cert("b"))
         cache.get("a")  # "a" now most-recently used
@@ -294,8 +293,8 @@ class TestPlanCertificationCache:
 
     def test_ttl_expiry(self, monkeypatch: pytest.MonkeyPatch):
         clock = {"t": 1000.0}
-        monkeypatch.setattr(tpv.time, "monotonic", lambda: clock["t"])
-        cache = _PlanCertificationCache(maxsize=8, ttl_seconds=10.0)
+        monkeypatch.setattr(tenant_plan_cache.time, "monotonic", lambda: clock["t"])
+        cache = PlanCertificationCache(maxsize=8, ttl_seconds=10.0)
         cache.put("k", self._cert())
         clock["t"] = 1005.0
         assert cache.get("k") is not None  # within TTL
@@ -303,7 +302,7 @@ class TestPlanCertificationCache:
         assert cache.get("k") is None  # expired
 
     def test_stats_hit_rate(self):
-        cache = _PlanCertificationCache(maxsize=8, ttl_seconds=0)
+        cache = PlanCertificationCache(maxsize=8, ttl_seconds=0)
         cache.put("k", self._cert())
         cache.get("k")  # hit
         cache.get("missing")  # miss
