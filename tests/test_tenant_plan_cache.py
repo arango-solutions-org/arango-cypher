@@ -70,6 +70,34 @@ class _FakeDb:
         self.aql = _FakeAql(plan)
 
 
+class _PlanPerCollectionAql:
+    """EXPLAIN of ``FOR doc IN @@c RETURN doc``: a scan of the bound
+    collection, with no tenant predicate."""
+
+    def __init__(self) -> None:
+        self.explain_calls = 0
+
+    def explain(self, aql: str, bind_vars: dict[str, Any] | None = None) -> dict[str, Any]:
+        self.explain_calls += 1
+        coll = (bind_vars or {})["@c"]
+        nodes = [
+            {"type": "SingletonNode", "id": 1},
+            {
+                "type": "EnumerateCollectionNode",
+                "id": 2,
+                "collection": coll,
+                "outVariable": {"name": "doc", "id": 100},
+            },
+            {"type": "ReturnNode", "id": 3},
+        ]
+        return {"plan": {"nodes": nodes}, "warnings": []}
+
+
+class _PlanPerCollectionDb:
+    def __init__(self) -> None:
+        self.aql = _PlanPerCollectionAql()
+
+
 def _manifest() -> TenantScopeManifest:
     return TenantScopeManifest(
         tenant_entity="Tenant",
@@ -185,11 +213,45 @@ class TestPlanCacheIntegration:
         assert stats["misses"] == 1
         assert stats["size"] == 1
 
-    def test_hit_is_bind_value_independent(self):
+    def test_a_hit_needs_the_same_bind_values(self):
         db = _FakeDb(_passing_plan())
         _validate(db, bind_vars={"tenantId": "tenant-A-uuid", "extra": 1})
         _validate(db, bind_vars={"tenantId": "tenant-A-uuid", "extra": 2})
+        _validate(db, bind_vars={"tenantId": "tenant-A-uuid", "extra": 2})
+        assert db.aql.explain_calls == 2
+
+    def test_a_hit_is_shared_by_every_tenant(self):
+        # @tenantId is EXPLAINed as a sentinel, so its value is not in the key.
+        db = _FakeDb(_passing_plan())
+        _validate(db, bind_vars={"tenantId": "tenant-A-uuid", "extra": 1})
+        _validate(
+            db,
+            bind_vars={"tenantId": "tenant-B-uuid", "extra": 1},
+            session=_Session(token="session-B", tenant_id="tenant-B-uuid", tenant_key="tenant-B-uuid"),
+        )
         assert db.aql.explain_calls == 1
+
+    def test_bind_order_does_not_matter(self):
+        db = _FakeDb(_passing_plan())
+        _validate(db, bind_vars={"tenantId": "tenant-A-uuid", "a": 1, "b": {"y": 2, "x": 1}})
+        _validate(db, bind_vars={"b": {"x": 1, "y": 2}, "a": 1, "tenantId": "tenant-A-uuid"})
+        assert db.aql.explain_calls == 1
+
+    def test_a_bind_that_is_not_json_is_never_cached(self):
+        db = _FakeDb(_passing_plan())
+        for _ in range(2):
+            _validate(db, bind_vars={"tenantId": "tenant-A-uuid", "odd": object()})
+        assert db.aql.explain_calls == 2
+        assert plan_cache_stats()["size"] == 0
+
+    def test_a_certification_is_not_reused_for_another_collection(self):
+        # FOR d IN @@c RETURN d: the bind names the collection scanned.
+        db = _PlanPerCollectionDb()
+        aql = "FOR doc IN @@c RETURN doc"
+        _validate(db, aql=aql, bind_vars={"@c": "Country"})
+        with pytest.raises(TenantScopeViolation) as exc:
+            _validate(db, aql=aql, bind_vars={"@c": "Employee"})
+        assert exc.value.code == "UNCONSTRAINED_COLLECTION_SCAN"
 
     def test_schema_change_invalidates(self):
         db = _FakeDb(_passing_plan())

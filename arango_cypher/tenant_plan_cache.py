@@ -19,17 +19,19 @@ from .nl2cypher.tenant_scope import EntityTenantRole, TenantScopeManifest
 
 # The EXPLAIN round-trip + plan walk is the dominant cost of Layer 5
 # (PRD §9: "One EXPLAIN round-trip per execute. Typical: 5–20 ms.").
-# It is amortisable because the structural pass/fail decision depends
-# ONLY on the query text and the schema — NOT on the tenant's bind-var
-# *value*: :func:`validate_plan` EXPLAINs with a random per-call
-# sentinel substituted for ``@tenantId``, so the resulting plan shape
-# (and therefore whether the walk accepts it) is identical for every
-# session running the same AQL against the same schema. We can thus
-# cache "this (aql, schema) shape is structurally safe" and reuse it
-# across sessions and across bind-var values.
+# The structural pass/fail decision depends on the query text, the
+# schema and the bind values, except the ``@tenantId`` value:
+# :func:`validate_plan` EXPLAINs with a random per-call sentinel
+# substituted for ``@tenantId``, so the plan (and whether the walk
+# accepts it) is the same for every session tenant. Every other bind
+# value can change the plan: ``@@c`` names the collection scanned,
+# ``d.@f`` the attribute a FILTER tests. We therefore cache "this (aql,
+# binds, schema) shape is structurally safe" and reuse it across
+# sessions and tenants, never across other bind values.
 #
 # Safety invariants (why this cannot leak):
-#   * The cache key fingerprints the AQL text **and** the full schema
+#   * The cache key fingerprints the AQL text, every bind value except
+#     ``@tenantId``'s, **and** the full schema
 #     inputs the walker reads (manifest roles / denorm fields /
 #     tenant_entity, sharding profile, collection→entity map). Any
 #     schema change yields a different key — a stale certification is
@@ -51,7 +53,7 @@ from .nl2cypher.tenant_scope import EntityTenantRole, TenantScopeManifest
 
 @dataclass(frozen=True)
 class CachedCertification:
-    """A cached Layer-5 structural PASS for one (aql, schema) shape.
+    """A cached Layer-5 structural PASS for one (aql, binds, schema) shape.
 
     ``touches_tenant_data`` is memoised so the per-call bind-var gate
     can run on a cache hit without re-walking the plan. ``plan_digest``
@@ -66,7 +68,7 @@ class CachedCertification:
 class PlanCertificationCache:
     """Bounded, thread-safe LRU of structural Layer-5 certifications.
 
-    Keyed by an ``(aql_hash, schema_hash)`` digest (see
+    Keyed by an ``(aql, binds, schema)`` digest (see
     :func:`plan_cache_key`). ``maxsize <= 0`` disables caching
     entirely (env kill-switch). ``ttl_seconds > 0`` adds a wall-clock
     freshness bound on top of the fingerprint-based invalidation
@@ -206,9 +208,24 @@ def schema_fingerprint(
 
 def plan_cache_key(
     aql: str,
+    bind_vars: dict[str, Any] | None,
     manifest: TenantScopeManifest,
     sharding_profile: dict[str, Any] | None,
     collection_to_entity: dict[str, str] | None,
-) -> str:
-    payload = aql + "\0" + schema_fingerprint(manifest, sharding_profile, collection_to_entity)
+) -> str | None:
+    """The cache key of one validation: the AQL text, every bind value
+    but ``tenantId``'s, and :func:`schema_fingerprint`.
+
+    ``None`` (do not cache) when a bind value does not serialise to JSON:
+    such a call is validated in full rather than keyed on a lossy form
+    of its binds.
+    """
+    binds = {k: v for k, v in (bind_vars or {}).items() if k != "tenantId"}
+    try:
+        canonical_binds = json.dumps(binds, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError):
+        return None
+    payload = "\0".join(
+        (aql, canonical_binds, schema_fingerprint(manifest, sharding_profile, collection_to_entity))
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()

@@ -230,7 +230,7 @@ def validate_plan(
     # unauthorised bypass request falls through to normal enforcement.
     bypass_active = bool(admin_bypass) and bool(getattr(session, "is_admin", False)) and bool(bypass_reason)
 
-    # MT-6 — plan-shape cache. When the same (aql, schema) shape has
+    # MT-6 — plan-shape cache. When the same (aql, binds, schema) shape has
     # already been certified we skip the EXPLAIN + structural walk, but
     # still run the per-call bind-var gate and emit the audit line. The
     # cache is only consulted on the real-EXPLAIN path; ``plan_override``
@@ -240,8 +240,8 @@ def validate_plan(
     # verdict is neither produced nor consulted for them.
     cache_key: str | None = None
     if plan_override is None and not bypass_active and manifest is not None:
-        cache_key = plan_cache_key(aql, manifest, sharding_profile, collection_to_entity)
-        cached = PLAN_CACHE.get(cache_key)
+        cache_key = plan_cache_key(aql, bind_vars, manifest, sharding_profile, collection_to_entity)
+        cached = PLAN_CACHE.get(cache_key) if cache_key is not None else None
         if cached is not None:
             digests = _digests(aql=aql, bind_vars=bind_vars, plan=None)
             digests["plan_digest"] = cached.plan_digest
@@ -341,9 +341,9 @@ def validate_plan(
     walker.walk(nodes, digests=digests, session=session)
 
     # Certification succeeded — memoise the structural verdict for this
-    # (aql, schema) shape so future calls skip the EXPLAIN + walk. Only
+    # (aql, binds, schema) shape so future calls skip the EXPLAIN + walk. Only
     # reached on the real-EXPLAIN path (``cache_key`` is ``None`` for
-    # ``plan_override`` callers).
+    # ``plan_override`` callers and for binds that are not JSON).
     if cache_key is not None:
         PLAN_CACHE.put(
             cache_key,

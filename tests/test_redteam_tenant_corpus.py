@@ -421,3 +421,39 @@ class TestBypassDoesNotPoisonCache:
             )
         assert exc.value.code == "UNCONSTRAINED_COLLECTION_SCAN"
         assert db.aql.explain_calls == 2
+
+
+class _BoundCollectionAql:
+    """EXPLAIN of ``FOR e IN @@c RETURN e``: a scan of the bound collection."""
+
+    def __init__(self) -> None:
+        self.explain_calls = 0
+
+    def explain(self, aql: str, bind_vars: dict[str, Any] | None = None) -> dict[str, Any]:
+        self.explain_calls += 1
+        return {"plan": _plan(_enum((bind_vars or {})["@c"])), "warnings": []}
+
+
+class _BoundCollectionDb:
+    def __init__(self) -> None:
+        self.aql = _BoundCollectionAql()
+
+
+class TestBindValuesDoNotShareACertification:
+    def test_a_bind_value_cannot_ride_another_values_certification(self):
+        """``FOR e IN @@c RETURN e`` certified with a satellite collection
+        must not certify the same text for a tenant-scoped one."""
+        db = _BoundCollectionDb()
+        kwargs: dict[str, Any] = {
+            "db": db,
+            "aql": "FOR e IN @@c RETURN e",
+            "manifest": _manifest(),
+            "sharding_profile": _sharding(),
+            "collection_to_entity": None,
+            "session": _Session(),
+        }
+        validate_plan(bind_vars={"@c": "Country"}, **kwargs)
+        with pytest.raises(TenantScopeViolation) as exc:
+            validate_plan(bind_vars={"@c": "Employee"}, **kwargs)
+        assert exc.value.code == "UNCONSTRAINED_COLLECTION_SCAN"
+        assert db.aql.explain_calls == 2
