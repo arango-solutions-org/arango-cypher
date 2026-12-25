@@ -636,10 +636,12 @@ class TestTraversalNode:
         assert exc_info.value.code == "UNCONSTRAINED_TRAVERSAL"
 
     def test_satellite_only_traversal_accepted(self) -> None:
+        # A named graph's definition bounds what it reaches: CountryGraph
+        # holds only the satellite Country.
         plan = _wrap_plan(
             [
                 _singleton_node(),
-                self._traversal(vertex_collections=["Country"]),
+                self._traversal(graph_name="CountryGraph", vertex_collections=["Country"]),
                 _return_node(nid=3),
             ]
         )
@@ -774,11 +776,31 @@ class TestTraversalNode:
         node["vertexCollections"] = ["Tenant", "Employee", "Asset"]
         self._validate(node)
 
-    def test_satellite_vertex_collections_in_a_real_plan_are_accepted(self) -> None:
+    # ``FOR c IN Country FOR v IN 1..1 OUTBOUND c COUNTRYEDGE``: without a
+    # named graph the plan lists only the collections the query names, not
+    # where the edges lead, so a traversal from global data (or from a fixed
+    # vertex id, when only the edge collection is listed) may reach any
+    # tenant's vertices. It needs the tenant guard like any other.
+
+    @pytest.mark.parametrize("listed", [["Country", "COUNTRYEDGE"], ["COUNTRYEDGE"]])
+    def test_a_traversal_over_edges_from_global_data_needs_the_guard(self, listed: list[str]) -> None:
+        # Before: accepted unguarded; on ArangoDB it returned another
+        # tenant's vertices.
         node = self._real(graph=["COUNTRYEDGE"])
-        node["vertexCollections"] = ["Country"]
+        node["vertexCollections"] = listed
         node["edgeCollections"] = ["COUNTRYEDGE"]
-        self._validate(node)
+        with pytest.raises(TenantScopeViolation) as exc_info:
+            self._validate(node)
+        assert exc_info.value.code == "UNCONSTRAINED_TRAVERSAL"
+
+        guarded = self._real(
+            graph=["COUNTRYEDGE"],
+            prune=self._field("compare !=", self.TENANT),
+            condition=self._dnf([self._field("compare ==", self.TENANT)]),
+        )
+        guarded["vertexCollections"] = listed
+        guarded["edgeCollections"] = ["COUNTRYEDGE"]
+        self._validate(guarded)
 
 
 # ---------------------------------------------------------------------------
