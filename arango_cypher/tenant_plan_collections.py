@@ -139,18 +139,49 @@ def traversal_reachable_vertex_collections(
         edges.update(
             c for c in (g.get("edgeCollections") or g.get("edge_collections") or []) if isinstance(c, str)
         )
-    out = list(known)
+    out = [*known, *schema_collections(manifest, sharding_profile, collection_to_entity)]
+    return [c for c in dict.fromkeys(out) if c not in edges]
+
+
+def schema_collections(
+    manifest: TenantScopeManifest,
+    sharding_profile: dict[str, Any] | None,
+    collection_to_entity: dict[str, str],
+) -> list[str]:
+    """Every vertex collection the schema knows, without duplicates: the
+    sharding profile's members and graph vertex collections, the mapping's
+    collections, and the manifest's entities no collection is mapped to.
+    """
+    profile = sharding_profile or {}
+    out: list[str] = []
     members = profile.get("members")
     if isinstance(members, dict):
         out.extend(c for c in members if isinstance(c, str))
-    for g in graphs:
-        out.extend(
-            c for c in (g.get("vertexCollections") or g.get("vertex_collections") or []) if isinstance(c, str)
-        )
+    for g in profile.get("graphs") or []:
+        if isinstance(g, dict):
+            out.extend(
+                c
+                for c in (g.get("vertexCollections") or g.get("vertex_collections") or [])
+                if isinstance(c, str)
+            )
     out.extend(collection_to_entity)
     mapped = set(collection_to_entity.values())
     out.extend(entity for entity in manifest.entities if entity not in mapped)
-    return [c for c in dict.fromkeys(out) if c not in edges]
+    return list(dict.fromkeys(out))
+
+
+def schema_touches_tenant(
+    manifest: TenantScopeManifest,
+    sharding_profile: dict[str, Any] | None,
+    collection_to_entity: dict[str, str],
+) -> bool:
+    """Whether any collection the schema knows holds tenant data
+    (:func:`collection_touches_tenant`). A schema with none has nothing
+    to isolate."""
+    return any(
+        collection_touches_tenant(c, manifest, sharding_profile, collection_to_entity)
+        for c in schema_collections(manifest, sharding_profile, collection_to_entity)
+    )
 
 
 def traversal_tenant_fields(

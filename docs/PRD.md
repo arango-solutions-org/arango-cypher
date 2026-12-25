@@ -719,7 +719,7 @@ a pattern. A hop may name several relationship types (`[:A|B]`, also
 variable-length): on PG the traversal follows each type's edge collection, on
 LPG it tests the type field against the list, and `type(r)` is the type of
 the edge matched. `startNode(r)` / `endNode(r)` are the documents the edge's
-`_from` / `_to` name, as a MATCH binds a node, and null for null. ArangoDB refuses any `DOCUMENT()` after a write in the same statement (ERR 1579), so such AQL (`MERGE (a)-[r:T]-(b) RETURN startNode(r)`) is refused at translation (`refuse_document_after_write`) and runs as a multi-statement plan. Types mapped in different styles, or to different
+`_from` / `_to` name, as a MATCH binds a node, and null for null; they read the document by id (`DOCUMENT()`), which Layer 5 refuses in a tenant-bound session. ArangoDB refuses any `DOCUMENT()` after a write in the same statement (ERR 1579), so such AQL (`MERGE (a)-[r:T]-(b) RETURN startNode(r)`) is refused at translation (`refuse_document_after_write`) and runs as a multi-statement plan. Types mapped in different styles, or to different
 type-discriminated collections, are refused; so is a write to such a
 relationship and an edge scan `MATCH ()-[r:A|B]->()`. `p = shortestPath((a)-[:R*]-(b))` between
 nodes bound earlier (another pattern part or a WITH) is, for edges told
@@ -1750,12 +1750,18 @@ everywhere** (unknown labels, missing manifest entries, unparseable plans →
 refuse). **The LLM is never trusted** (Layer 2 reduces retry burden but is not
 counted as a defense for audit). **Bind-variables only** — the tenant identifier
 is never inlined as a literal; Layer 5 refuses literal tenant predicates and
-bind-value mismatches against the session. An admin session, the only kind
+bind-value mismatches against the session. In a schema that holds tenant
+data, Layer 5 also refuses reads by document id, which no tenant predicate can
+scope: `DOCUMENT()` (`DOCUMENT_CALL`), `CALL()` / `APPLY()`
+(`DYNAMIC_FUNCTION_CALL`, whatever function they name) and user-defined
+functions (`USER_FUNCTION_CALL`). So `startNode(r)` / `endNode(r)` and
+`arango.document()` do not run in a tenant-bound session; an authorised admin
+bypass still runs them. An admin session, the only kind
 that may run `cross_tenant` queries (MT-7), is granted at `/connect` to a user
 the server lists in `ARANGO_CYPHER_ADMIN_USERS` (empty by default); `isAdmin`
 in the request alone is refused with 403 `admin_not_allowed`.
 
-Detailed threat model (T1–T8), the formal definition of "safe", per-layer
+Detailed threat model (T1–T9), the formal definition of "safe", per-layer
 specs, the red-team corpus, and remaining work (MT-6 plan-shape LRU, MT-7 admin
 bypass + audit log, MT-8 security review) live in
 [`multitenant_prd.md`](./multitenant_prd.md).

@@ -9,6 +9,7 @@ from arango_cypher.nl2cypher.tenant_scope import EntityScope, EntityTenantRole, 
 from arango_cypher.tenant_plan_collections import (
     collection_tenant_field,
     collection_touches_tenant,
+    schema_touches_tenant,
     traversal_reachable_vertex_collections,
     traversal_tenant_fields,
 )
@@ -93,3 +94,20 @@ class TestTenantFields:
             },
         )
         assert traversal_tenant_fields(["A", "B"], manifest, {}, {}) == {"t1", "t2"}
+
+
+class TestSchemaTouchesTenant:
+    def test_a_schema_with_tenant_data(self) -> None:
+        assert schema_touches_tenant(_MANIFEST, _PROFILE, {})
+
+    def test_a_schema_with_only_global_data(self) -> None:
+        manifest = TenantScopeManifest(
+            tenant_entity=None,
+            entities={"Country": EntityScope(role=EntityTenantRole.GLOBAL)},
+        )
+        assert not schema_touches_tenant(manifest, {}, {"countries": "Country"})
+
+    def test_a_smartgraph_member_counts_without_a_manifest_entry(self) -> None:
+        manifest = TenantScopeManifest(tenant_entity=None, entities={})
+        profile = {"members": {"Orders": {"kind": "smartgraph"}}}
+        assert schema_touches_tenant(manifest, profile, {})
