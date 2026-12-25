@@ -420,8 +420,11 @@ Walk every AQL AST node:
     scope = manifest.tenant_scope_of_collection(<coll>)
     if scope.role == GLOBAL: continue
     if scope.role in {TENANT_SCOPED, TENANT_ROOT}:
-      if next FILTER already carries <var>.<field> == @tenantId:
-        continue   # already constrained (e.g. by Layer 3)
+      if the plan already constrains <var>.<field> to the tenant, as
+        Layer 5 reads it (expr_scopes_tenant / index_covers_tenant:
+        fused filter, index condition on every branch, or a calculation,
+        through AND only, against @tenantId or its resolved value):
+        continue   # already constrained (e.g. by Layer 3 or a first pass)
       inject FILTER <var>.<field> == @tenantId after the FOR
       (where <field> is smartGraphAttribute or denormField)
       if collection has neither: REJECT (cannot safely constrain)
@@ -526,7 +529,7 @@ def validate(aql: str, bind_vars: dict, session) -> None:
 
 `_node_has_tenant_predicate` walks the plan to find `FILTER` / `IndexRangeNode` / `CalculationNode` children whose condition references the node's output variable and compares it to `@tenantId` (the bind-var form — literal predicates do not count and are rejected separately).
 
-`_index_covers_tenant` inspects `node["condition"]` looking for equality on the smartGraphAttribute keyed against `@tenantId`. ArangoDB gives that condition as an OR of AND branches, and every branch must carry the equality (one conjunct of an AND is enough; a `NOT` carries nothing). The `_key == @tenantKey` check for a tenant-root index reads the condition the same way (`_condition_requires`).
+`index_covers_tenant` inspects `node["condition"]` looking for equality on the smartGraphAttribute keyed against `@tenantId`. ArangoDB gives that condition as an OR of AND branches, and every branch must carry the equality (one conjunct of an AND is enough; a `NOT` carries nothing). The `_key == @tenantKey` check for a tenant-root index reads the condition the same way (`_condition_requires`). When the optimizer picks an index on another attribute, the tenant equality is the filter it fuses into the IndexNode instead; that filter (or a calculation) is read as for a scan, through AND only (`expr_scopes_tenant`). Layer 4 decides whether a site is already scoped with these same two functions, so a second pass over its own output adds nothing.
 
 A traversal is accepted when every vertex collection in play is satellite, OR it walks a disjoint SmartGraph whose attribute is enforced at storage, OR it keeps to the tenant (`traversal_confined_to_tenant`): its PRUNE (in a real plan, the node's `expression`) holds for every vertex whose tenant field is not the session tenant, and its vertex condition (the FILTER the optimizer fuses into the node, every branch) or a FILTER expression requires that field to be the session tenant. The tenant-scoped vertex collections must share one tenant field. A real plan names its vertex collections in `vertexCollections` and its graph in `graph`; both layers read them through `traversal_vertex_collections` / `traversal_graph_name`.
 

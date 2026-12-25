@@ -876,7 +876,14 @@ class _PlanWalker:
             return
 
         tenant_field = self._tenant_field_for(coll)
-        if not _index_covers_tenant(node, tenant_field, sentinel=self.tenant_sentinel):
+        # The tenant equality is in the index condition on every branch, or
+        # (when the optimizer chose another index) in the filter it fused
+        # into the node or a calculation, read through AND only as for a
+        # scan.
+        if not (
+            index_covers_tenant(node, tenant_field, sentinel=self.tenant_sentinel)
+            or self._has_tenant_predicate(node, coll)
+        ):
             violation = TenantScopeViolation(
                 code="INDEX_MISSING_TENANT_PREDICATE",
                 message=(f"IndexNode on {coll!r} does not equality-match {tenant_field!r} == @tenantId"),
@@ -977,7 +984,7 @@ class _PlanWalker:
         if not tenant_field:
             return False
         for expr in self._tenant_field_exprs(enum_node, outvar):
-            if _expr_scopes_tenant(expr, var_name=outvar, attr=tenant_field, sentinel=self.tenant_sentinel):
+            if expr_scopes_tenant(expr, var_name=outvar, attr=tenant_field, sentinel=self.tenant_sentinel):
                 return True
         return False
 
@@ -1181,7 +1188,7 @@ def _eq_scopes_tenant(
     )
 
 
-def _expr_scopes_tenant(
+def expr_scopes_tenant(
     expr: dict[str, Any],
     *,
     var_name: str,
@@ -1202,7 +1209,7 @@ def _expr_scopes_tenant(
         return True
     if expr.get("type") in {"logical and", "n-ary and"}:
         for sub in expr.get("subNodes") or []:
-            if isinstance(sub, dict) and _expr_scopes_tenant(
+            if isinstance(sub, dict) and expr_scopes_tenant(
                 sub, var_name=var_name, attr=attr, sentinel=sentinel
             ):
                 return True
@@ -1261,7 +1268,7 @@ def _calc_matches_key_eq_bindvar(
     )
 
 
-def _index_covers_tenant(
+def index_covers_tenant(
     node: dict[str, Any],
     tenant_field: str | None,
     *,
@@ -1427,7 +1434,7 @@ def traversal_confined_to_tenant(
     if _condition_requires(node.get("condition"), tenant_eq):
         return True
     return any(
-        _expr_scopes_tenant(expr, var_name=vertex_var, attr=tenant_field, sentinel=sentinel)
+        expr_scopes_tenant(expr, var_name=vertex_var, attr=tenant_field, sentinel=sentinel)
         for expr in filter_exprs
         if expr
     )
