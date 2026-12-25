@@ -387,6 +387,55 @@ class TestIndexNode:
         plan = _wrap_plan([_singleton_node(), node, _return_node(nid=3)])
         _call_validate(plan=plan)
 
+    @staticmethod
+    def _eq(attr: str, rhs: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "type": "compare ==",
+            "subNodes": [
+                {
+                    "type": "attribute access",
+                    "name": attr,
+                    "subNodes": [{"type": "reference", "name": "doc", "id": 100}],
+                },
+                rhs,
+            ],
+        }
+
+    def _on_name_index(self, fused_filter: dict[str, Any]) -> dict[str, Any]:
+        """The shape a real EXPLAIN gives when the optimizer picks an index on
+        another attribute: its equality is the condition and the tenant test
+        is the filter fused into the node."""
+        node = self._index_node(
+            collection="Employee",
+            condition={
+                "type": "n-ary or",
+                "subNodes": [
+                    {"type": "n-ary and", "subNodes": [self._eq("name", {"type": "value", "value": "x"})]}
+                ],
+            },
+        )
+        node["filter"] = fused_filter
+        return _wrap_plan([_singleton_node(), node, _return_node(nid=3)])
+
+    def test_tenant_test_in_the_fused_filter_of_another_index_accepted(self) -> None:
+        # Before: only the index condition was read, so this scoped query was
+        # refused whenever the optimizer chose a non-tenant index.
+        _call_validate(
+            plan=self._on_name_index(self._eq("TENANT_HEX_ID", {"type": "parameter", "name": "tenantId"}))
+        )
+
+    def test_tenant_test_under_or_in_the_fused_filter_rejected(self) -> None:
+        fused = {
+            "type": "logical or",
+            "subNodes": [
+                self._eq("TENANT_HEX_ID", {"type": "parameter", "name": "tenantId"}),
+                self._eq("name", {"type": "value", "value": "y"}),
+            ],
+        }
+        with pytest.raises(TenantScopeViolation) as exc_info:
+            _call_validate(plan=self._on_name_index(fused))
+        assert exc_info.value.code == "INDEX_MISSING_TENANT_PREDICATE"
+
     def test_index_keyed_only_by_key_on_tenant_scoped_rejected(self) -> None:
         node = self._index_node(
             collection="Employee",

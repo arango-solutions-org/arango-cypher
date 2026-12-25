@@ -112,6 +112,8 @@ from .nl2cypher.tenant_scope import (
     TenantScopeManifest,
 )
 from .tenant_plan_validator import (
+    expr_scopes_tenant,
+    index_covers_tenant,
     traversal_confined_to_tenant,
     traversal_graph_name,
     traversal_vertex_collections,
@@ -183,85 +185,6 @@ def _vertex_outvar_name(node: dict[str, Any]) -> str | None:
 def _expr(node: dict[str, Any]) -> dict[str, Any]:
     e = node.get("expression")
     return e if isinstance(e, dict) else {}
-
-
-def _is_attribute_access_on(
-    expr: dict[str, Any],
-    *,
-    var_name: str,
-    attr: str,
-) -> bool:
-    if expr.get("type") != "attribute access":
-        return False
-    if expr.get("name") != attr:
-        return False
-    subs = expr.get("subNodes") or []
-    if not subs or not isinstance(subs, list):
-        return False
-    inner = subs[0]
-    if not isinstance(inner, dict):
-        return False
-    if inner.get("type") != "reference":
-        return False
-    return inner.get("name") == var_name
-
-
-def _is_bindvar_named(expr: dict[str, Any], name: str) -> bool:
-    return expr.get("type") == "parameter" and expr.get("name") == name
-
-
-def _compare_eq_subnodes(expr: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:
-    if expr.get("type") not in {"compare ==", "n-ary compare"}:
-        return None
-    subs = expr.get("subNodes") or []
-    if len(subs) != 2 or not all(isinstance(s, dict) for s in subs):
-        return None
-    return subs[0], subs[1]
-
-
-def _calc_matches_tenant_eq_bindvar(
-    calc: dict[str, Any],
-    var_name: str,
-    attr: str,
-) -> bool:
-    """``CalculationNode`` whose expression is ``<var>.<attr> == @tenantId``."""
-    expr = _expr(calc)
-    sides = _compare_eq_subnodes(expr)
-    if sides is None:
-        return False
-    lhs, rhs = sides
-    return (
-        _is_attribute_access_on(lhs, var_name=var_name, attr=attr) and _is_bindvar_named(rhs, TENANT_ID_BIND)
-    ) or (
-        _is_attribute_access_on(rhs, var_name=var_name, attr=attr) and _is_bindvar_named(lhs, TENANT_ID_BIND)
-    )
-
-
-def _condition_covers_tenant(
-    cond: Any,
-    *,
-    outvar: str,
-    tenant_field: str,
-) -> bool:
-    """Walk an IndexNode's ``condition`` tree looking for the
-    canonical ``<var>.<tenant_field> == @tenantId`` shape."""
-    if not isinstance(cond, dict):
-        return False
-    sides = _compare_eq_subnodes(cond)
-    if sides is not None:
-        lhs, rhs = sides
-        if (
-            _is_attribute_access_on(lhs, var_name=outvar, attr=tenant_field)
-            and _is_bindvar_named(rhs, TENANT_ID_BIND)
-        ) or (
-            _is_attribute_access_on(rhs, var_name=outvar, attr=tenant_field)
-            and _is_bindvar_named(lhs, TENANT_ID_BIND)
-        ):
-            return True
-    for sub in cond.get("subNodes") or []:
-        if isinstance(sub, dict) and _condition_covers_tenant(sub, outvar=outvar, tenant_field=tenant_field):
-            return True
-    return False
 
 
 #: A clause keyword that ends the expression before it (a PRUNE condition).
@@ -624,6 +547,26 @@ class _Rewriter:
 
     # ---- Per-node rewrites ------------------------------------------
 
+    def _already_scoped(
+        self,
+        node: dict[str, Any],
+        outvar: str,
+        tenant_field: str,
+        calcs_by_outvar: dict[str, dict[str, Any]],
+    ) -> bool:
+        """Whether the plan already constrains *outvar*'s *tenant_field* to
+        the session tenant, by Layer 5's own test
+        (:func:`tenant_plan_validator.expr_scopes_tenant`): in the filter
+        the optimizer fused into *node* or in a calculation, through AND
+        only, against ``@tenantId`` or the value EXPLAIN resolved it to.
+        """
+        exprs = [node["filter"]] if isinstance(node.get("filter"), dict) else []
+        exprs += [_expr(calc) for calc in calcs_by_outvar.values()]
+        return any(
+            expr_scopes_tenant(expr, var_name=outvar, attr=tenant_field, sentinel=self.tenant_id)
+            for expr in exprs
+        )
+
     def rewrite_enumerate(
         self,
         node: dict[str, Any],
@@ -709,14 +652,12 @@ class _Rewriter:
                 ),
             )
 
-        # Idempotency: skip if an existing CalculationNode already
-        # binds <outvar>.<tenant_field> against @tenantId. Layer 5
-        # accepts that exact shape, so re-injecting would be a
+        # Idempotency: skip when the plan already ties the variable to
+        # the tenant the way Layer 5 accepts it; re-injecting would add a
         # duplicate FILTER and break the byte-identical-second-pass
         # contract.
-        for calc in calcs_by_outvar.values():
-            if _calc_matches_tenant_eq_bindvar(calc, outvar, tenant_field):
-                return
+        if self._already_scoped(node, outvar, tenant_field, calcs_by_outvar):
+            return
 
         site_key = f"enum::{outvar}::{coll}"
         if site_key in self.seen_sites:
@@ -808,15 +749,13 @@ class _Rewriter:
                 ),
             )
 
-        # Idempotency path A: the IndexNode's own condition already
-        # references @tenantId on the tenant field.
-        if _condition_covers_tenant(node.get("condition"), outvar=outvar, tenant_field=tenant_field):
+        # Idempotency, as Layer 5 reads the plan: the index condition
+        # requires the tenant on every branch (an OR with one tenant
+        # branch does not), or a calculation or fused filter carries it.
+        if index_covers_tenant(node, tenant_field, sentinel=self.tenant_id):
             return
-        # Idempotency path B: a downstream CalculationNode (uncommon
-        # post-optimisation but possible) carries the predicate.
-        for calc in calcs_by_outvar.values():
-            if _calc_matches_tenant_eq_bindvar(calc, outvar, tenant_field):
-                return
+        if self._already_scoped(node, outvar, tenant_field, calcs_by_outvar):
+            return
 
         site_key = f"index::{outvar}::{coll}"
         if site_key in self.seen_sites:

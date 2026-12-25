@@ -1087,6 +1087,123 @@ class TestIndexNode:
         assert changes
 
 
+# Shapes copied from a real ArangoDB 3.11 EXPLAIN: the optimizer fuses the
+# FILTER into the scan (``filter``) or the index lookup (``condition``, an
+# ``n-ary or`` of ``n-ary and`` branches) and resolves ``@tenantId`` to its
+# value.
+def _eq(var: str, attr: str, rhs: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "compare ==",
+        "subNodes": [
+            {
+                "type": "attribute access",
+                "name": attr,
+                "subNodes": [{"type": "reference", "name": var, "id": 0}],
+            },
+            rhs,
+        ],
+    }
+
+
+def _value(v: str) -> dict[str, Any]:
+    return {"type": "value", "value": v, "vTypeID": 4}
+
+
+_TENANT_PARAM = {"type": "parameter", "name": "tenantId"}
+
+
+def _dnf(*branches: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"type": "n-ary or", "subNodes": [{"type": "n-ary and", "subNodes": b} for b in branches]}
+
+
+class TestAlreadyScopedAsLayer5ReadsIt:
+    """Layer 4 skips a site exactly when Layer 5 would accept it: a second
+    pass over its own output adds nothing, and a condition Layer 5 refuses
+    still gets the FILTER."""
+
+    def test_scan_with_the_resolved_tenant_fused_in_is_left_alone(self) -> None:
+        # Before: Layer 4 read only CalculationNodes with the @tenantId
+        # parameter, so the second pass added the FILTER again.
+        aql = "FOR e IN Employee FILTER e.TENANT_HEX_ID == @tenantId FILTER e.name == 'x' RETURN e"
+        scan = _enum_node(nid=2, collection="Employee", outvar="e")
+        scan["filter"] = {
+            "type": "logical and",
+            "subNodes": [_eq("e", "TENANT_HEX_ID", _value("tenant-A-uuid")), _eq("e", "name", _value("x"))],
+        }
+        out, _, changes = _inject(aql=aql, plan=_wrap_plan([_singleton_node(), scan, _return_node(nid=3)]))
+        assert (out, changes) == (aql, [])
+
+    def test_index_on_the_resolved_tenant_is_left_alone(self) -> None:
+        aql = "FOR e IN Employee FILTER e.TENANT_HEX_ID == @tenantId RETURN e"
+        index = _index_node(
+            nid=2,
+            collection="Employee",
+            outvar="e",
+            condition=_dnf([_eq("e", "TENANT_HEX_ID", _value("tenant-A-uuid"))]),
+        )
+        out, _, changes = _inject(aql=aql, plan=_wrap_plan([_singleton_node(), index, _return_node(nid=3)]))
+        assert (out, changes) == (aql, [])
+
+    @pytest.mark.parametrize("tenant", [_TENANT_PARAM, _value("tenant-A-uuid")])
+    def test_index_or_with_one_tenant_branch_gets_the_filter(self, tenant: dict[str, Any]) -> None:
+        # Before: Layer 4 searched the whole tree, found the tenant branch
+        # and injected nothing, and Layer 5 then refused the query.
+        aql = "FOR e IN Employee FILTER e.TENANT_HEX_ID == @tenantId OR e.name == 'x' RETURN e"
+        index = _index_node(
+            nid=2,
+            collection="Employee",
+            outvar="e",
+            condition=_dnf([_eq("e", "TENANT_HEX_ID", tenant)], [_eq("e", "name", _value("x"))]),
+        )
+        out, _, changes = _inject(aql=aql, plan=_wrap_plan([_singleton_node(), index, _return_node(nid=3)]))
+        assert out == (
+            "FOR e IN Employee\n  FILTER e.TENANT_HEX_ID == @tenantId FILTER e.TENANT_HEX_ID == @tenantId "
+            "OR e.name == 'x' RETURN e"
+        )
+        assert len(changes) == 1
+
+    def test_index_or_with_the_tenant_on_every_branch_is_left_alone(self) -> None:
+        aql = "FOR e IN Employee FILTER e.TENANT_HEX_ID == @tenantId AND (e.name == 'x' OR e.name == 'y') RETURN e"
+        tenant = _eq("e", "TENANT_HEX_ID", _value("tenant-A-uuid"))
+        index = _index_node(
+            nid=2,
+            collection="Employee",
+            outvar="e",
+            condition=_dnf([tenant, _eq("e", "name", _value("x"))], [tenant, _eq("e", "name", _value("y"))]),
+        )
+        out, _, changes = _inject(aql=aql, plan=_wrap_plan([_singleton_node(), index, _return_node(nid=3)]))
+        assert (out, changes) == (aql, [])
+
+    def test_another_tenants_value_does_not_count(self) -> None:
+        aql = "FOR e IN Employee FILTER e.TENANT_HEX_ID == 'tenant-B-uuid' RETURN e"
+        scan = _enum_node(nid=2, collection="Employee", outvar="e")
+        scan["filter"] = _eq("e", "TENANT_HEX_ID", _value("tenant-B-uuid"))
+        out, _, _ = _inject(aql=aql, plan=_wrap_plan([_singleton_node(), scan, _return_node(nid=3)]))
+        assert "FILTER e.TENANT_HEX_ID == @tenantId" in out
+
+    def test_a_tenant_test_under_or_in_a_calculation_does_not_count(self) -> None:
+        aql = "FOR e IN Employee FILTER e.TENANT_HEX_ID == @tenantId OR e.name == 'x' RETURN e"
+        calc = {
+            "type": "CalculationNode",
+            "id": 3,
+            "outVariable": {"name": "_calc3", "id": 203},
+            "expression": {
+                "type": "logical or",
+                "subNodes": [_eq("e", "TENANT_HEX_ID", _TENANT_PARAM), _eq("e", "name", _value("x"))],
+            },
+        }
+        plan = _wrap_plan(
+            [
+                _singleton_node(),
+                _enum_node(nid=2, collection="Employee", outvar="e"),
+                calc,
+                _filter_node(nid=4, calc_id=3),
+            ]
+        )
+        out, _, _ = _inject(aql=aql, plan=plan)
+        assert out.count("e.TENANT_HEX_ID == @tenantId") == 2
+
+
 # ---------------------------------------------------------------------------
 # 11. Edge cases / failure modes
 # ---------------------------------------------------------------------------
