@@ -62,6 +62,7 @@ The service runs against an ArangoDB database holding data for multiple tenants.
 | T6 | **Aggregation leakage** — answer is a scalar (`COUNT`, `AVG`) spanning tenants | L3/L4/L5 (same rewriting and validation apply to subqueries and aggregation) |
 | T7 | **Bind-var override** — user supplies `@tenantId` in request body | L6 (spread order guarantees session value wins) |
 | T8 | **Satellite write exposure** — tenant user writes to a satellite collection | Out of scope for this PRD; writes against satellite collections are governed by ArangoDB role-based permissions at the DB layer |
+| T9 | **Read by id** — `DOCUMENT()`, `CALL()` / `APPLY()` or a user-defined function reads a document by its id, with no collection access in the plan to scope | L5 (refuses the call in a schema with tenant data) |
 
 Out-of-scope for this PRD:
 
@@ -539,6 +540,8 @@ def validate(aql: str, bind_vars: dict, session) -> None:
 
 A traversal is accepted when every vertex collection in play is satellite, OR it walks a disjoint SmartGraph whose attribute is enforced at storage, OR it keeps to the tenant (`traversal_confined_to_tenant`): its PRUNE (in a real plan, the node's `expression`) holds for every vertex whose tenant field is not the session tenant, and its vertex condition (the FILTER the optimizer fuses into the node, every branch) or a FILTER expression requires that field to be the session tenant. The tenant-scoped vertex collections must share one tenant field (one with none adds none: the guard leaves out its vertices). A real plan names its vertex collections in `vertexCollections` and its graph in `graph`, but for a traversal over edge collections (no named graph) that list holds only the collections the query names, not where the edges lead. Both layers therefore take the vertex collections from `traversal_reachable_vertex_collections`: a named graph's own, otherwise every collection the schema knows (plan, sharding profile, mapping, manifest). Whether a collection is tenant-scoped and its tenant field come from the shared `collection_touches_tenant` / `collection_tenant_field`, and the field choice from `traversal_tenant_fields`.
 
+Some reads touch no collection the walk can check: `DOCUMENT()` returns any document whose id it is given, `CALL()` / `APPLY()` call a function named at run time (`DOCUMENT` among them), and a user-defined function runs JavaScript that can read any document. EXPLAIN shows each only as a `function call` / `user function call` inside an expression, of a CalculationNode, a fused FILTER or a PRUNE. In a schema with any tenant-scoped collection (`schema_touches_tenant`), Layer 5 refuses the first such call anywhere in the plan (`find_refused_call`, `arango_cypher/tenant_plan_functions.py`) with `DOCUMENT_CALL`, `DYNAMIC_FUNCTION_CALL` or `USER_FUNCTION_CALL`. `CALL()` / `APPLY()` are refused whatever they name: the name may be a bind parameter, and the plan-shape cache is keyed on the query text, so a harmless name certified once would otherwise admit a later `DOCUMENT`. The translator emits `DOCUMENT()` for `startNode()` / `endNode()`, multi-statement plan steps (already refused for tenant-bound sessions) and `arango.document()`; those do not run in a tenant-bound session. An authorised admin bypass (§10) skips the check, as it skips the walk.
+
 ### 8.3 What makes this the boundary
 
 - **Total.** Every execute goes through it — Cypher-driven, NL→AQL direct, and hand-submitted AQL. No code path executes a query without first running this function.
@@ -570,6 +573,7 @@ The key test suite — more important than any other part of this PRD — lives 
 - Traversal over `ANY` with a satellite collection in play but no `prune` → rejected; with only the PRUNE, or only the FILTER → rejected; with both → accepted.
 - Traversal over `OUTBOUND` on a disjoint-smartgraph named graph → accepted even without explicit `prune` (storage enforces it; validator recognises the `graphName`).
 - Subquery that scans a tenant-scoped collection without a filter → rejected.
+- `DOCUMENT()`, `CALL()`, `APPLY()` or a user-defined function, anywhere in the plan (subqueries too) → rejected in a schema with tenant data; accepted in one without, and under an admin bypass.
 - `COUNT { FOR c IN TenantCollection ... }` without a filter → rejected.
 - Every accept case is also exercised with a deliberately-wrong session tenant to confirm the bind-var check dominates.
 

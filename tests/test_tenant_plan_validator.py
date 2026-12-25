@@ -1091,3 +1091,103 @@ class TestNoManifestFailsClosed:
             )
 
         assert exc_info.value.code == "NO_TENANT_MANIFEST"
+
+
+# ---------------------------------------------------------------------------
+# Function calls that read a document by id
+# ---------------------------------------------------------------------------
+
+
+def _document_call(name: str = "DOCUMENT", *, kind: str = "function call") -> dict[str, Any]:
+    return {
+        "type": kind,
+        "name": name,
+        "subNodes": [{"type": "array", "subNodes": [{"type": "value", "value": "Asset/b1"}]}],
+    }
+
+
+def _calc_of(expression: dict[str, Any], *, nid: int = 2) -> dict[str, Any]:
+    return {
+        "type": "CalculationNode",
+        "id": nid,
+        "expression": expression,
+        "outVariable": {"id": 9, "name": "d"},
+    }
+
+
+class TestDocumentReads:
+    """``RETURN DOCUMENT('Asset/b1')`` has no collection access in its plan,
+    only a CalculationNode, and reads whichever document it names."""
+
+    @pytest.mark.parametrize(
+        ("expression", "code"),
+        [
+            (_document_call(), "DOCUMENT_CALL"),
+            (_document_call("CALL"), "DYNAMIC_FUNCTION_CALL"),
+            (_document_call("APPLY"), "DYNAMIC_FUNCTION_CALL"),
+            (_document_call("T::GET", kind="user function call"), "USER_FUNCTION_CALL"),
+        ],
+    )
+    def test_a_document_read_is_refused(self, expression: dict[str, Any], code: str) -> None:
+        plan = _wrap_plan([_singleton_node(), _calc_of(expression), _return_node(nid=3)])
+        with pytest.raises(TenantScopeViolation) as exc_info:
+            _call_validate(plan=plan, bind_vars={})
+        assert exc_info.value.code == code
+        assert exc_info.value.aql_digest and exc_info.value.plan_digest
+
+    def test_a_document_read_inside_a_subquery_is_refused(self) -> None:
+        inner = [_singleton_node(), _calc_of(_document_call(), nid=11), _return_node(nid=12)]
+        plan = _wrap_plan(
+            [
+                _singleton_node(),
+                {"type": "SubqueryNode", "id": 2, "subquery": {"nodes": inner}},
+                _return_node(nid=3),
+            ]
+        )
+        with pytest.raises(TenantScopeViolation) as exc_info:
+            _call_validate(plan=plan, bind_vars={})
+        assert exc_info.value.code == "DOCUMENT_CALL"
+
+    def test_a_document_read_beside_a_scoped_scan_is_refused(self) -> None:
+        plan = _wrap_plan(
+            [
+                _singleton_node(),
+                _enum_node(nid=2, collection="Employee"),
+                _calc_eq_attr_bindvar(nid=3, var_name="doc", attr="TENANT_HEX_ID", bindvar="tenantId"),
+                _filter_node(nid=4, calc_id=3),
+                _calc_of(_document_call(), nid=5),
+                _return_node(nid=6),
+            ]
+        )
+        with pytest.raises(TenantScopeViolation) as exc_info:
+            _call_validate(plan=plan)
+        assert exc_info.value.code == "DOCUMENT_CALL"
+
+    def test_a_schema_without_tenant_data_allows_it(self) -> None:
+        plan = _wrap_plan([_singleton_node(), _calc_of(_document_call()), _return_node(nid=3)])
+        _call_validate(
+            plan=plan,
+            bind_vars={},
+            manifest=_global_only_manifest(),
+            sharding_profile={},
+            collection_to_entity={"Node": "ORG"},
+            session=_FakeSession(tenant_id=None, tenant_key=None),
+        )
+
+    def test_an_admin_bypass_allows_it(self) -> None:
+        plan = _wrap_plan([_singleton_node(), _calc_of(_document_call()), _return_node(nid=3)])
+        validate_plan(
+            db=None,
+            aql="RETURN DOCUMENT('Asset/b1')",
+            bind_vars={},
+            manifest=_manifest(),
+            sharding_profile=_sharding_profile(),
+            session=_FakeSession(is_admin=True),
+            plan_override=plan,
+            admin_bypass=True,
+            bypass_reason="INCIDENT-42 cross-tenant audit",
+        )
+
+    def test_other_functions_are_allowed(self) -> None:
+        plan = _wrap_plan([_singleton_node(), _calc_of(_document_call("UPPER")), _return_node(nid=3)])
+        _call_validate(plan=plan, bind_vars={})

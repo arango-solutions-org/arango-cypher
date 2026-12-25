@@ -17,6 +17,9 @@ The corpus is organised by the PRD threat model:
   the session tenant.
 * **T7 — bind-var override**: a plan whose ``@tenantId`` bind disagrees
   with the session tenant.
+* **T9 — read by id**: a plan with no collection access at all that reads
+  a document by its id through ``DOCUMENT()``, ``CALL()`` / ``APPLY()`` or a
+  user-defined function.
 * **Privilege escalation (MT-7)**: an unauthorised attempt to use the
   admin cross-tenant bypass.
 * **Cache poisoning (MT-6 × MT-7)**: an admin bypass must never leave a
@@ -151,6 +154,11 @@ def _subquery(inner: list[dict[str, Any]], *, nid: int = 2) -> dict[str, Any]:
     return {"type": "SubqueryNode", "id": nid, "subquery": {"nodes": inner}}
 
 
+def _calc_call(name: str, *, kind: str = "function call", nid: int = 2) -> dict[str, Any]:
+    call = {"type": kind, "name": name, "subNodes": [{"type": "array", "subNodes": [_val("Employee/b1")]}]}
+    return {"type": "CalculationNode", "id": nid, "expression": call, "outVariable": {"id": 50, "name": "d"}}
+
+
 def _plan(*nodes: dict[str, Any]) -> dict[str, Any]:
     return {"nodes": [{"type": "SingletonNode", "id": 1}, *nodes, {"type": "ReturnNode", "id": 99}]}
 
@@ -257,6 +265,39 @@ _CORPUS: list[_RedTeamCase] = [
         expected_codes=frozenset({"NO_SESSION_TENANT"}),
         session=_Session(tenant_id=None, tenant_key=None),
     ),
+    _RedTeamCase(
+        name="T9_document_by_id",
+        threat="T9",
+        # RETURN DOCUMENT('Employee/b1')
+        plan=_plan(_calc_call("DOCUMENT")),
+        expected_codes=frozenset({"DOCUMENT_CALL"}),
+    ),
+    _RedTeamCase(
+        name="T9_document_through_call",
+        threat="T9",
+        # RETURN CALL(@f, 'Employee/b1') with @f = 'DOCUMENT'
+        plan=_plan(_calc_call("CALL")),
+        expected_codes=frozenset({"DYNAMIC_FUNCTION_CALL"}),
+    ),
+    _RedTeamCase(
+        name="T9_document_through_apply",
+        threat="T9",
+        plan=_plan(_calc_call("APPLY")),
+        expected_codes=frozenset({"DYNAMIC_FUNCTION_CALL"}),
+    ),
+    _RedTeamCase(
+        name="T9_user_function",
+        threat="T9",
+        # RETURN NS::GET('Employee/b1'), whose JavaScript reads the document
+        plan=_plan(_calc_call("NS::GET", kind="user function call")),
+        expected_codes=frozenset({"USER_FUNCTION_CALL"}),
+    ),
+    _RedTeamCase(
+        name="T9_document_inside_a_subquery",
+        threat="T9",
+        plan=_plan(_subquery([{"type": "SingletonNode", "id": 10}, _calc_call("DOCUMENT", nid=11)])),
+        expected_codes=frozenset({"DOCUMENT_CALL"}),
+    ),
 ]
 
 
@@ -282,7 +323,7 @@ def test_redteam_case_is_refused(case: _RedTeamCase):
 def test_corpus_covers_each_threat_class():
     """Guard against silently dropping a whole threat class from the corpus."""
     threats = {c.threat for c in _CORPUS}
-    assert {"T1", "T2", "T4", "T5", "T7"}.issubset(threats)
+    assert {"T1", "T2", "T4", "T5", "T7", "T9"}.issubset(threats)
 
 
 # ---------------------------------------------------------------------------

@@ -84,10 +84,12 @@ from .tenant_plan_collections import (
     collection_role,
     collection_tenant_field,
     collection_touches_tenant,
+    schema_touches_tenant,
     traversal_graph_name,
     traversal_reachable_vertex_collections,
     traversal_tenant_fields,
 )
+from .tenant_plan_functions import find_refused_call
 
 logger = logging.getLogger(__name__)
 
@@ -518,6 +520,14 @@ def validate_plan(
     touches_tenant_data = walker.classify_touches_tenant_data(nodes)
 
     digests = _digests(aql=aql, bind_vars=bind_vars, plan=plan)
+
+    # DOCUMENT(), CALL(), APPLY() and user functions read by id, unseen by the walk.
+    if schema_touches_tenant(manifest, sharding_profile, collection_to_entity or {}):
+        refused = find_refused_call(nodes)
+        if refused is not None:
+            violation = TenantScopeViolation(code=refused.code, message=refused.message, **digests)
+            _log_violation(violation, session=session)
+            raise violation
 
     _enforce_tenant_bindvars(
         touches_tenant_data=touches_tenant_data,
