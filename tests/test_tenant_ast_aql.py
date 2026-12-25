@@ -641,6 +641,56 @@ class TestTraversal:
         assert "OPTIONS { prune:" not in out
         assert changes == []
 
+    # A real EXPLAIN of a traversal over an edge collection (no named graph)
+    # lists in ``vertexCollections`` only what the query names: the edge
+    # collection itself for a fixed start vertex, the global collection for
+    # a start in global data. Its edges may still lead to any tenant.
+    @pytest.mark.parametrize(
+        ("aql", "listed"),
+        [
+            ("FOR v, e, p IN 1..1 OUTBOUND 'Asset/b1' LINK RETURN p", ["LINK"]),
+            ("FOR c IN Country FOR v IN 1..1 OUTBOUND c LINK RETURN v", ["Country", "LINK"]),
+        ],
+    )
+    def test_a_traversal_over_edges_gets_the_guard_whatever_the_plan_lists(
+        self, aql: str, listed: list[str]
+    ) -> None:
+        # Before: no tenant-scoped collection listed, so no rewrite.
+        node = _traversal_node(nid=3, vertex_outvar="v", edge_outvar="e")
+        node.update({"graph": ["LINK"], "vertexCollections": listed, "edgeCollections": ["LINK"]})
+        out, _, changes = _inject(aql=aql, plan=_wrap_plan([_singleton_node(), node, _return_node(nid=4)]))
+        assert "PRUNE v.TENANT_HEX_ID != @tenantId" in out
+        assert "FILTER v.TENANT_HEX_ID == @tenantId" in out
+        assert len(changes) == 1
+
+    def test_a_traversal_over_edges_in_a_schema_without_tenant_data_is_left_alone(self) -> None:
+        aql = "FOR v IN 1..1 OUTBOUND 'Country/fr' LINK RETURN v"
+        node = _traversal_node(nid=3, vertex_outvar="v", edge_outvar=None)
+        node.update({"graph": ["LINK"], "vertexCollections": ["LINK"], "edgeCollections": ["LINK"]})
+        global_only = TenantScopeManifest(
+            tenant_entity=None,
+            entities={
+                "Country": EntityScope(
+                    role=EntityTenantRole.GLOBAL, denorm_field=None, reachable_from_tenant=False
+                ),
+                "Employee": EntityScope(
+                    role=EntityTenantRole.TENANT_SCOPED,
+                    denorm_field="TENANT_HEX_ID",
+                    reachable_from_tenant=True,
+                ),
+            },
+        )
+        # Employee is tenant-scoped but satellite in this profile, so
+        # nothing the traversal can reach needs a guard.
+        profile = {"members": {"Country": {"kind": "satellite"}, "Employee": {"kind": "satellite"}}}
+        out, _, changes = _inject(
+            aql=aql,
+            plan=_wrap_plan([_singleton_node(), node]),
+            manifest=global_only,
+            sharding_profile=profile,
+        )
+        assert (out, changes) == (aql, [])
+
 
 # ---------------------------------------------------------------------------
 # 4. Subquery recursion

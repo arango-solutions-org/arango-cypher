@@ -79,6 +79,15 @@ from typing import Any
 from uuid import uuid4
 
 from .nl2cypher.tenant_scope import EntityTenantRole, TenantScopeManifest
+from .tenant_plan_collections import (
+    collection_layout_kind,
+    collection_role,
+    collection_tenant_field,
+    collection_touches_tenant,
+    traversal_graph_name,
+    traversal_reachable_vertex_collections,
+    traversal_tenant_fields,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -619,48 +628,12 @@ class _PlanWalker:
     # ---- Layout / role lookups ---------------------------------------------
 
     def _layout_kind(self, collection: str) -> str:
-        """Return ``satellite`` / ``smartgraph`` / ``regular`` / ``system`` /
-        ``tenant-root`` / ``unknown`` for *collection*."""
-        members = self.sharding_profile.get("members") or {}
-        if isinstance(members, dict):
-            member = members.get(collection)
-            if isinstance(member, dict):
-                kind = member.get("kind")
-                if isinstance(kind, str) and kind:
-                    return kind.lower()
-        return "unknown"
-
-    def _entity_of(self, collection: str) -> str | None:
-        return self.collection_to_entity.get(collection) or (
-            collection if collection in self.manifest.entities else None
-        )
+        return collection_layout_kind(collection, self.sharding_profile)
 
     def _tenant_field_for(self, collection: str) -> str | None:
-        """Return the entity's denormalised tenant column, or the
-        graph-level ``smartGraphAttribute`` when no denorm field is
-        declared but the collection is sharded by the attribute."""
-        entity = self._entity_of(collection)
-        if entity is not None:
-            scope = self.manifest.entities.get(entity)
-            if scope is not None and scope.denorm_field:
-                return scope.denorm_field
-        attr = self._smartgraph_attribute(collection)
-        return attr
-
-    def _smartgraph_attribute(self, collection: str) -> str | None:
-        graphs = self.sharding_profile.get("graphs") or []
-        if not isinstance(graphs, list):
-            return None
-        for g in graphs:
-            if not isinstance(g, dict):
-                continue
-            verts = g.get("vertexCollections") or g.get("vertex_collections") or []
-            edges = g.get("edgeCollections") or g.get("edge_collections") or []
-            if collection in (verts or []) or collection in (edges or []):
-                attr = g.get("smartGraphAttribute") or g.get("smart_graph_attribute")
-                if isinstance(attr, str) and attr:
-                    return attr
-        return None
+        return collection_tenant_field(
+            collection, self.manifest, self.sharding_profile, self.collection_to_entity
+        )
 
     def _is_disjoint_smartgraph(self, graph_name: str) -> bool:
         for g in self.sharding_profile.get("graphs") or []:
@@ -671,31 +644,17 @@ class _PlanWalker:
         return False
 
     def _role_of_collection(self, collection: str) -> EntityTenantRole | None:
-        entity = self._entity_of(collection)
-        if entity is None:
-            return None
-        return self.manifest.role_of(entity)
+        return collection_role(collection, self.manifest, self.collection_to_entity)
 
     def _is_tenant_touching_collection(self, collection: str) -> bool:
-        """Whether reading *collection* requires a tenant predicate.
+        return collection_touches_tenant(
+            collection, self.manifest, self.sharding_profile, self.collection_to_entity
+        )
 
-        Returns True iff the collection's physical layout is
-        ``smartgraph`` / ``regular`` and the manifest classifies it as
-        ``TENANT_SCOPED`` or ``TENANT_ROOT``, **or** the layout kind is
-        unknown and the manifest tags the entity as tenant-touching
-        (defence-in-depth: if we don't know the physical kind, we
-        defer to the conceptual role).
-        """
-        kind = self._layout_kind(collection)
-        if kind in {"satellite", "system"}:
-            return False
-        role = self._role_of_collection(collection)
-        if role in {EntityTenantRole.TENANT_SCOPED, EntityTenantRole.TENANT_ROOT}:
-            return True
-        # Unknown collection on a smartgraph deployment — fail-closed.
-        if kind in {"smartgraph", "regular"}:
-            return True
-        return False
+    def _reachable_vertex_collections(self, node: dict[str, Any]) -> list[str]:
+        return traversal_reachable_vertex_collections(
+            node, self.sharding_profile, self.manifest, self.collection_to_entity
+        )
 
     # ---- Classification pre-pass ------------------------------------------
 
@@ -714,7 +673,7 @@ class _PlanWalker:
                 if isinstance(coll, str) and self._is_tenant_touching_collection(coll):
                     return True
             elif t == "TraversalNode":
-                for coll in traversal_vertex_collections(node, self.sharding_profile):
+                for coll in self._reachable_vertex_collections(node):
                     if self._is_tenant_touching_collection(coll):
                         return True
             elif t == "SubqueryNode":
@@ -910,7 +869,7 @@ class _PlanWalker:
         if involved and not any(self._is_tenant_touching_collection(c) for c in involved):
             return
         # 1) Every vertex collection in play is satellite → OK.
-        vertex_colls = traversal_vertex_collections(node, self.sharding_profile)
+        vertex_colls = self._reachable_vertex_collections(node)
         if vertex_colls and all(self._layout_kind(c) == "satellite" for c in vertex_colls):
             return
         # 2) The graph is a disjoint smartgraph → OK.
@@ -935,26 +894,28 @@ class _PlanWalker:
         raise violation
 
     def _traversal_all_collections(self, node: dict[str, Any]) -> list[str]:
-        """All vertex + edge collections a TraversalNode reads. Used only to
-        decide whether the traversal touches any tenant-scoped collection."""
+        """All vertex + edge collections a TraversalNode may read. Used only
+        to decide whether the traversal touches any tenant-scoped collection."""
         out: list[str] = []
         edges = node.get("edgeCollections")
         if isinstance(edges, list):
             out.extend(c for c in edges if isinstance(c, str))
-        out.extend(traversal_vertex_collections(node, self.sharding_profile))
+        out.extend(self._reachable_vertex_collections(node))
         return list(dict.fromkeys(out))
 
     def _traversal_confined(self, node: dict[str, Any], vertex_colls: list[str]) -> bool:
         """Whether the traversal keeps to the session tenant
         (:func:`traversal_confined_to_tenant`) on the tenant field its
-        tenant-scoped vertex collections share."""
+        tenant-scoped vertex collections share. A tenant-scoped collection
+        with no tenant field adds none: the guard leaves out every vertex
+        whose field is not the session tenant, those included."""
         vertex_var = (node.get("vertexOutVariable") or {}).get("name")
-        fields = {self._tenant_field_for(c) for c in vertex_colls if self._is_tenant_touching_collection(c)}
+        fields = traversal_tenant_fields(
+            vertex_colls, self.manifest, self.sharding_profile, self.collection_to_entity
+        )
         if not isinstance(vertex_var, str) or len(fields) != 1:
             return False
         (field_name,) = fields
-        if not field_name:
-            return False
         return traversal_confined_to_tenant(
             node,
             vertex_var=vertex_var,
@@ -1358,47 +1319,6 @@ def _condition_keyed_by_tenant_key(cond: Any, *, outvar: str) -> bool:
         )
 
     return _condition_requires(cond, key_eq)
-
-
-def traversal_graph_name(node: dict[str, Any]) -> str | None:
-    """The named graph a TraversalNode walks: ``graph`` is its name in a real
-    plan (a list of edge collections for an anonymous traversal)."""
-    for key in ("graphName", "graph"):
-        name = node.get(key)
-        if isinstance(name, str) and name:
-            return name
-    return None
-
-
-def traversal_vertex_collections(node: dict[str, Any], sharding_profile: dict[str, Any] | None) -> list[str]:
-    """The vertex collections a TraversalNode may reach.
-
-    A real plan lists them at the node's top level (``vertexCollections``,
-    which for an anonymous traversal also names its edge collections; those
-    are dropped). Otherwise they come from ``graph.vertexCollections``, from
-    the named graph in *sharding_profile*, or from the profile's graphs that
-    hold the traversal's edge collections.
-    """
-    raw_edges = node.get("edgeCollections")
-    edges = {c for c in raw_edges if isinstance(c, str)} if isinstance(raw_edges, list) else set()
-    top = node.get("vertexCollections")
-    if isinstance(top, list) and top:
-        return [c for c in top if isinstance(c, str) and c not in edges]
-    graph = node.get("graph")
-    if isinstance(graph, dict):
-        verts = graph.get("vertexCollections") or graph.get("vertex_collections")
-        if isinstance(verts, list):
-            return [v for v in verts if isinstance(v, str)]
-    graph_name = traversal_graph_name(node)
-    out: list[str] = []
-    for g in (sharding_profile or {}).get("graphs") or []:
-        if not isinstance(g, dict):
-            continue
-        g_edges = g.get("edgeCollections") or g.get("edge_collections") or []
-        if (graph_name and g.get("name") == graph_name) or (not graph_name and edges & set(g_edges)):
-            verts = g.get("vertexCollections") or g.get("vertex_collections") or []
-            out.extend(v for v in verts if isinstance(v, str))
-    return list(dict.fromkeys(out))
 
 
 def traversal_confined_to_tenant(

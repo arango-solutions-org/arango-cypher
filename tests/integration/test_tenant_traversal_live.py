@@ -50,8 +50,11 @@ def db() -> Iterator[Any]:
         database.create_collection("Asset").import_bulk(
             [{"_key": k, "TENANT_HEX_ID": t, "name": k} for k, t in _ASSETS.items()]
         )
+        # Global data: one country, linked to an asset of each tenant.
+        database.create_collection("Country").insert({"_key": "fr"})
         database.create_collection("LINK", edge=True).import_bulk(
             [{"_from": f"Asset/{f}", "_to": f"Asset/{t}"} for f, t in _LINKS]
+            + [{"_from": "Country/fr", "_to": "Asset/a2"}, {"_from": "Country/fr", "_to": "Asset/b2"}]
         )
         yield database
     finally:
@@ -133,3 +136,62 @@ def test_layer_5_accepts_a_traversal_only_when_it_prunes_and_filters(
         with pytest.raises(TenantScopeViolation) as exc_info:
             _validate(db, aql)
         assert exc_info.value.code == "UNCONSTRAINED_TRAVERSAL"
+
+
+def _binds(aql: str) -> dict[str, Any]:
+    return {"tenantId": _A} if "@tenantId" in aql else {}
+
+
+@pytest.mark.parametrize(
+    "aql",
+    [
+        # A fixed start vertex of another tenant: the plan lists only LINK.
+        "FOR v, e, p IN 1..2 OUTBOUND 'Asset/b1' LINK RETURN {v: v, path: p.vertices}",
+        "FOR v, e, p IN 1..2 OUTBOUND @start LINK RETURN {v: v, path: p.vertices}",
+        # A start in global data: the plan lists Country and LINK.
+        "FOR c IN Country FOR v, e, p IN 1..2 OUTBOUND c LINK RETURN {v: v, path: p.vertices}",
+    ],
+)
+def test_a_traversal_over_edges_is_guarded_whatever_the_plan_lists(db: Any, aql: str) -> None:
+    # Before: neither layer saw a tenant-scoped collection in the plan, and
+    # these returned tenant B's vertices (b1 as the path's start, b2, a3
+    # through b1).
+    binds = {"start": "Asset/b1"} if "@start" in aql else {}
+    out, _, _ = inject_tenant_scope(
+        db=db,
+        aql=aql,
+        bind_vars={**binds, **_binds(aql)},
+        manifest=_manifest(),
+        sharding_profile=_sharding_profile(),
+        tenant_id=_A,
+        tenant_key=_A,
+    )
+    assert "PRUNE v.TENANT_HEX_ID != @tenantId" in out
+    run_binds = {**binds, **_binds(out)}
+    validate_plan(
+        db=db,
+        aql=out,
+        bind_vars=run_binds,
+        manifest=_manifest(),
+        sharding_profile=_sharding_profile(),
+        session=_FakeSession(),
+    )
+    rows = list(db.aql.execute(out, bind_vars=run_binds))
+    # The guard also stops at the global start, which has no tenant field,
+    # so nothing comes back.
+    assert rows == []
+
+
+def test_layer_5_refuses_an_unguarded_traversal_from_global_data(db: Any) -> None:
+    aql = "FOR c IN Country FOR v IN 1..1 OUTBOUND c LINK RETURN v"
+    assert sorted(v["_key"] for v in db.aql.execute(aql)) == ["a2", "b2"]
+    with pytest.raises(TenantScopeViolation) as exc_info:
+        validate_plan(
+            db=db,
+            aql=aql,
+            bind_vars={},
+            manifest=_manifest(),
+            sharding_profile=_sharding_profile(),
+            session=_FakeSession(),
+        )
+    assert exc_info.value.code == "UNCONSTRAINED_TRAVERSAL"

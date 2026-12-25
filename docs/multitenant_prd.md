@@ -438,6 +438,12 @@ Walk every AQL AST node:
     the FILTER keeps that vertex out of the result: a PRUNE alone still
     yields the vertex it stops at, and a FILTER alone still walks
     through other tenants' vertices, so a path would carry them)
+    which vertex collections count: a named graph's own; a traversal over
+    edge collections may reach any collection the schema knows (the plan
+    lists only the ones the query names, none for a fixed start vertex),
+    so it is guarded whenever any of them is tenant-scoped. The PRUNE also
+    applies to the start vertex and to global vertices (no tenant field):
+    such a traversal from global data returns nothing in a tenant session.
 
   LET x = (<subquery>)
     recurse with the same pass; the subquery shares bind-var scope
@@ -531,7 +537,7 @@ def validate(aql: str, bind_vars: dict, session) -> None:
 
 `index_covers_tenant` inspects `node["condition"]` looking for equality on the smartGraphAttribute keyed against `@tenantId`. ArangoDB gives that condition as an OR of AND branches, and every branch must carry the equality (one conjunct of an AND is enough; a `NOT` carries nothing). The `_key == @tenantKey` check for a tenant-root index reads the condition the same way (`_condition_requires`). When the optimizer picks an index on another attribute, the tenant equality is the filter it fuses into the IndexNode instead; that filter (or a calculation) is read as for a scan, through AND only (`expr_scopes_tenant`). Layer 4 decides whether a site is already scoped with these same two functions, so a second pass over its own output adds nothing.
 
-A traversal is accepted when every vertex collection in play is satellite, OR it walks a disjoint SmartGraph whose attribute is enforced at storage, OR it keeps to the tenant (`traversal_confined_to_tenant`): its PRUNE (in a real plan, the node's `expression`) holds for every vertex whose tenant field is not the session tenant, and its vertex condition (the FILTER the optimizer fuses into the node, every branch) or a FILTER expression requires that field to be the session tenant. The tenant-scoped vertex collections must share one tenant field. A real plan names its vertex collections in `vertexCollections` and its graph in `graph`; both layers read them through `traversal_vertex_collections` / `traversal_graph_name`.
+A traversal is accepted when every vertex collection in play is satellite, OR it walks a disjoint SmartGraph whose attribute is enforced at storage, OR it keeps to the tenant (`traversal_confined_to_tenant`): its PRUNE (in a real plan, the node's `expression`) holds for every vertex whose tenant field is not the session tenant, and its vertex condition (the FILTER the optimizer fuses into the node, every branch) or a FILTER expression requires that field to be the session tenant. The tenant-scoped vertex collections must share one tenant field (one with none adds none: the guard leaves out its vertices). A real plan names its vertex collections in `vertexCollections` and its graph in `graph`, but for a traversal over edge collections (no named graph) that list holds only the collections the query names, not where the edges lead. Both layers therefore take the vertex collections from `traversal_reachable_vertex_collections`: a named graph's own, otherwise every collection the schema knows (plan, sharding profile, mapping, manifest). Whether a collection is tenant-scoped and its tenant field come from the shared `collection_touches_tenant` / `collection_tenant_field`, and the field choice from `traversal_tenant_fields`.
 
 ### 8.3 What makes this the boundary
 

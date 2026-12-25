@@ -111,12 +111,16 @@ from .nl2cypher.tenant_scope import (
     EntityTenantRole,
     TenantScopeManifest,
 )
+from .tenant_plan_collections import (
+    collection_touches_tenant,
+    traversal_graph_name,
+    traversal_reachable_vertex_collections,
+    traversal_tenant_fields,
+)
 from .tenant_plan_validator import (
     expr_scopes_tenant,
     index_covers_tenant,
     traversal_confined_to_tenant,
-    traversal_graph_name,
-    traversal_vertex_collections,
 )
 
 logger = logging.getLogger(__name__)
@@ -799,33 +803,29 @@ class _Rewriter:
           recognises this path).
         * The traversal already prunes and filters on the tenant —
           idempotency.
-        * All vertex collections are satellite — there is no tenant
-          field to scope on, and Layer 5 accepts the traversal.
+        * No vertex collection it may reach is tenant-scoped — there is
+          no tenant data to keep it from, and Layer 5 accepts it.
         """
         graph_name = traversal_graph_name(node)
         if graph_name and _is_disjoint_smartgraph(graph_name, self.sharding_profile):
             return
 
         # The tenant field the traversal's tenant-scoped vertex
-        # collections share; refuse when there is none or several.
-        vertex_colls = traversal_vertex_collections(node, self.sharding_profile)
-        fields: set[str] = set()
-        all_satellite = True
-        for coll in vertex_colls:
-            kind = _layout_kind(coll, self.sharding_profile)
-            if kind in {"satellite", "system"}:
-                continue
-            all_satellite = False
-            field_name = _tenant_field_for(
-                coll,
-                self.manifest,
-                self.sharding_profile,
-                self.collection_to_entity,
-            )
-            if field_name:
-                fields.add(field_name)
-        if all_satellite:
+        # collections share, by Layer 5's own test; refuse when there is
+        # none or several. Without a named graph the traversal may reach
+        # any collection the schema knows
+        # (:func:`tenant_plan_validator.traversal_reachable_vertex_collections`).
+        vertex_colls = traversal_reachable_vertex_collections(
+            node, self.sharding_profile, self.manifest, self.collection_to_entity
+        )
+        if not any(
+            collection_touches_tenant(c, self.manifest, self.sharding_profile, self.collection_to_entity)
+            for c in vertex_colls
+        ):
             return
+        fields = traversal_tenant_fields(
+            vertex_colls, self.manifest, self.sharding_profile, self.collection_to_entity
+        )
         if len(fields) != 1:
             raise AqlRewriteError(
                 code="UNCONSTRAINED_TRAVERSAL",
@@ -936,28 +936,6 @@ class _Rewriter:
         for ed in sorted_edits:
             out = out[: ed.offset] + ed.text + out[ed.offset :]
         return out
-
-
-def _traversal_vertex_collections(node: dict[str, Any], sharding_profile: dict[str, Any]) -> list[str]:
-    """Extract the vertex collections a TraversalNode touches.
-
-    Mirrors Layer 5's ``_traversal_vertex_collections``: prefers the
-    inline ``graph.vertexCollections`` list; falls back to looking
-    up ``graphName`` in the sharding profile.
-    """
-    graph = node.get("graph") or {}
-    if isinstance(graph, dict):
-        verts = graph.get("vertexCollections") or graph.get("vertex_collections")
-        if isinstance(verts, list):
-            return [v for v in verts if isinstance(v, str)]
-    graph_name = node.get("graphName")
-    if isinstance(graph_name, str) and graph_name:
-        for g in sharding_profile.get("graphs") or []:
-            if isinstance(g, dict) and g.get("name") == graph_name:
-                verts = g.get("vertexCollections") or g.get("vertex_collections")
-                if isinstance(verts, list):
-                    return [v for v in verts if isinstance(v, str)]
-    return []
 
 
 # ---------------------------------------------------------------------------
