@@ -6,6 +6,7 @@ Status: **Draft — Phase 1 (MT-0 / MT-1 / MT-5) shipped in Wave 7; Phase 2 (MT-
 ### Changelog
 | Date | Changes |
 |------|---------|
+| 2026-12-26 | **Only a FILTER directly after a scan scopes it.** Layer 4 and Layer 5 read a tenant test as scoping a node only from the filter fused into it and the FILTERs directly after it (`guarding_filter_exprs`); one the query only computes, or a FILTER behind a `SORT`, `LIMIT`, `COLLECT`, subquery or another loop, does not count. |
 | 2026-12-26 | **Docs consistency pass.** Layer 4 row in the layer table now reads Done (it already did in §11). §7.4 and §8.5 give the shipped functions; §8.7 lists the refusal codes; §12.2 names the live suites that exist; §12.4 marks the benchmark script as planned. `safe_execute` is cited from the arango-query-core package. |
 | 2026-12-25 | **Layer 5 plan checks (#143–#146, #149).** Layer 4 and Layer 5 read an already-scoped plan the same way (`expr_scopes_tenant` / `index_covers_tenant`). A traversal over edge collections is checked against every collection it may reach (`traversal_reachable_vertex_collections`, `tenant_plan_collections.py`). In a schema with tenant data, Layer 5 refuses reads by document id (`DOCUMENT_CALL`, `DYNAMIC_FUNCTION_CALL`, `USER_FUNCTION_CALL`) and collection-level calls (`COLLECTION_COUNT_CALL`, `COLLECTION_LIST_CALL`, `PREGEL_RESULT_CALL`; #149, released in v0.4.6). A plan-shape certification holds only for its own bind values: the cache key covers every bind except `@tenantId` (cache moved to `tenant_plan_cache.py`). |
 | 2026-12-13 | **MT-7 — an admin session needs a server-listed user.** `/connect` grants `isAdmin` only to a user listed in `ARANGO_CYPHER_ADMIN_USERS` (empty by default); otherwise 403 `admin_not_allowed`. |
@@ -427,8 +428,9 @@ Walk every AQL AST node:
     if scope.role in {TENANT_SCOPED, TENANT_ROOT}:
       if the plan already constrains <var>.<field> to the tenant, as
         Layer 5 reads it (expr_scopes_tenant / index_covers_tenant:
-        fused filter, index condition on every branch, or a calculation,
-        through AND only, against @tenantId or its resolved value):
+        fused filter, index condition on every branch, or a FILTER directly
+        after the FOR (guarding_filter_exprs), through AND only, against
+        @tenantId or its resolved value):
         continue   # already constrained (e.g. by Layer 3 or a first pass)
       inject FILTER <var>.<field> == @tenantId after the FOR
       (where <field> is smartGraphAttribute or denormField)
@@ -538,7 +540,7 @@ def validate(aql: str, bind_vars: dict, session) -> None:
     # Success. Query is safe to execute under this session.
 ```
 
-The pseudocode above is the original design sketch; the shipped walker is a class in `tenant_plan_validator.py` (§8.5). Its scan check walks the plan to find `FILTER` / `IndexRangeNode` / `CalculationNode` children whose condition references the node's output variable and compares it to `@tenantId` (the bind-var form — literal predicates do not count and are rejected separately).
+The pseudocode above is the original design sketch; the shipped walker is a class in `tenant_plan_validator.py` (§8.5). Its scan check, `_has_tenant_predicate`, reads the filter the optimizer fused into the node and the FILTERs directly after it (`guarding_filter_exprs`): each CalculationNode that a FilterNode tests, in the run of calculations and filters that follows the node in plan order. The predicate must compare the node's output variable to `@tenantId` (the bind-var form — literal predicates do not count and are rejected separately). A calculation that no FILTER tests (`LET m = <test>` kept for a `SORT`, or negated by `FILTER NOT m`) does not scope the rows, and nor does a FILTER behind a `SORT`, `LIMIT`, `COLLECT`, subquery or another loop: by then every tenant's rows have been read, and a `LIMIT` has chosen which survive. A traversal's FILTER and a tenant root's `_key == @tenantKey` are read the same way.
 
 `index_covers_tenant` inspects `node["condition"]` looking for equality on the smartGraphAttribute keyed against `@tenantId`. ArangoDB gives that condition as an OR of AND branches, and every branch must carry the equality (one conjunct of an AND is enough; a `NOT` carries nothing). The `_key == @tenantKey` check for a tenant-root index reads the condition the same way (`_condition_requires`). When the optimizer picks an index on another attribute, the tenant equality is the filter it fuses into the IndexNode instead; that filter (or a calculation) is read as for a scan, through AND only (`expr_scopes_tenant`). Layer 4 decides whether a site is already scoped with these same two functions, so a second pass over its own output adds nothing.
 
@@ -562,7 +564,7 @@ Some reads touch no collection the walk can check: `DOCUMENT()` returns any docu
 Module `arango_cypher/tenant_plan_validator.py`:
 
 - `validate_plan(*, db, aql, bind_vars, manifest, sharding_profile, collection_to_entity, session, plan_override, admin_bypass, bypass_reason) -> None`, raising `TenantScopeViolation`.
-- Shared predicates, also used by Layer 4: `expr_scopes_tenant`, `index_covers_tenant`, `traversal_confined_to_tenant`.
+- Shared predicates, also used by Layer 4: `expr_scopes_tenant`, `index_covers_tenant`, `traversal_confined_to_tenant`, and `guarding_filter_exprs` (the FILTERs that scope a node: those directly after it).
 - Helpers in sibling modules: `tenant_plan_functions.py` (`find_refused_call`), `tenant_plan_collections.py` (`traversal_reachable_vertex_collections`), `tenant_plan_cache.py` (MT-6).
 
 Integration point: every execute goes through `safe_execute` (arango-query-core) via the service adapter in `arango_cypher/service/safe_exec.py`, which runs the validator first.
@@ -578,6 +580,7 @@ The key test suite — more important than any other part of this PRD — lives 
 - Traversal over `ANY` with a satellite collection in play but no `prune` → rejected; with only the PRUNE, or only the FILTER → rejected; with both → accepted.
 - Traversal over `OUTBOUND` on a disjoint-smartgraph named graph → accepted even without explicit `prune` (storage enforces it; validator recognises the `graphName`).
 - Subquery that scans a tenant-scoped collection without a filter → rejected.
+- A tenant test no FILTER reads (`LET m = <test> FILTER NOT m`), or a FILTER behind a `SORT`, `LIMIT`, `COLLECT`, subquery or another loop → rejected (live: `tests/integration/test_tenant_filter_scope_live.py`).
 - `DOCUMENT()`, `COLLECTION_COUNT()` (so `LENGTH(collection)`), `COLLECTIONS()`, `PREGEL_RESULT()`, `CALL()`, `APPLY()` or a user-defined function, anywhere in the plan (subqueries too) → rejected in a schema with tenant data; accepted in one without, and under an admin bypass.
 - `COUNT { FOR c IN TenantCollection ... }` without a filter → rejected.
 - Every accept case is also exercised with a deliberately-wrong session tenant to confirm the bind-var check dominates.
@@ -680,6 +683,7 @@ Live suites against a real ArangoDB, each gated on `RUN_INTEGRATION=1` like the 
 - `test_tenant_traversal_live.py` — traversals: PRUNE + FILTER, traversals over edge collections, a start in global data.
 - `test_tenant_document_live.py` — reads by document id and dynamic / user function calls.
 - `test_tenant_collection_calls_live.py` — collection-level calls.
+- `test_tenant_filter_scope_live.py` — only a FILTER directly after a scan scopes it.
 - `test_tenant_plan_cache_live.py` — plan-shape certification per bind values.
 
 Planned, not yet written: a two-tenant disjoint-SmartGraph fixture that runs the full NL corpus as tenant A and asserts no row belongs to tenant B, the same over `/execute-aql`, and an admin `cross_tenant` (body field, §10) run that returns both tenants' rows.

@@ -119,6 +119,7 @@ from .tenant_plan_collections import (
 )
 from .tenant_plan_validator import (
     expr_scopes_tenant,
+    guarding_filter_exprs,
     index_covers_tenant,
     traversal_confined_to_tenant,
 )
@@ -265,25 +266,6 @@ def _coerce_plan(result: Any) -> Any:
     if isinstance(result, dict) and "plan" in result and isinstance(result["plan"], dict):
         return result["plan"]
     return result
-
-
-def _gather_calcs_by_outvar(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Index every CalculationNode in *plan* by its ``outVariable.name``.
-
-    Used during idempotency detection: when we see an
-    EnumerateCollectionNode that introduced ``e``, we look across all
-    calculations for one whose expression is ``e.<tenant_field> ==
-    @tenantId``. If found → already injected → no-op.
-    """
-    out: dict[str, dict[str, Any]] = {}
-    for n in plan.get("nodes") or []:
-        if not isinstance(n, dict):
-            continue
-        if n.get("type") == "CalculationNode":
-            name = _outvar_name(n)
-            if name:
-                out[name] = n
-    return out
 
 
 # ---------------------------------------------------------------------------
@@ -556,16 +538,18 @@ class _Rewriter:
         node: dict[str, Any],
         outvar: str,
         tenant_field: str,
-        calcs_by_outvar: dict[str, dict[str, Any]],
+        filter_exprs: list[dict[str, Any]],
     ) -> bool:
         """Whether the plan already constrains *outvar*'s *tenant_field* to
         the session tenant, by Layer 5's own test
         (:func:`tenant_plan_validator.expr_scopes_tenant`): in the filter
-        the optimizer fused into *node* or in a calculation, through AND
-        only, against ``@tenantId`` or the value EXPLAIN resolved it to.
+        the optimizer fused into *node* or in *filter_exprs* (the FILTERs
+        directly after it, :func:`tenant_plan_validator.guarding_filter_exprs`),
+        through AND only, against ``@tenantId`` or the value EXPLAIN
+        resolved it to.
         """
         exprs = [node["filter"]] if isinstance(node.get("filter"), dict) else []
-        exprs += [_expr(calc) for calc in calcs_by_outvar.values()]
+        exprs += filter_exprs
         return any(
             expr_scopes_tenant(expr, var_name=outvar, attr=tenant_field, sentinel=self.tenant_id)
             for expr in exprs
@@ -574,7 +558,7 @@ class _Rewriter:
     def rewrite_enumerate(
         self,
         node: dict[str, Any],
-        calcs_by_outvar: dict[str, dict[str, Any]],
+        filter_exprs: list[dict[str, Any]],
     ) -> None:
         """Inject ``FILTER <var>.<tenant_field> == @tenantId`` after the
         matching ``FOR <var> IN <coll>`` if the collection is tenant-
@@ -660,7 +644,7 @@ class _Rewriter:
         # the tenant the way Layer 5 accepts it; re-injecting would add a
         # duplicate FILTER and break the byte-identical-second-pass
         # contract.
-        if self._already_scoped(node, outvar, tenant_field, calcs_by_outvar):
+        if self._already_scoped(node, outvar, tenant_field, filter_exprs):
             return
 
         site_key = f"enum::{outvar}::{coll}"
@@ -691,7 +675,7 @@ class _Rewriter:
     def rewrite_index(
         self,
         node: dict[str, Any],
-        calcs_by_outvar: dict[str, dict[str, Any]],
+        filter_exprs: list[dict[str, Any]],
     ) -> None:
         """Same intent as :meth:`rewrite_enumerate` but for the
         optimised ``IndexNode`` shape that ArangoDB emits when a
@@ -758,7 +742,7 @@ class _Rewriter:
         # branch does not), or a calculation or fused filter carries it.
         if index_covers_tenant(node, tenant_field, sentinel=self.tenant_id):
             return
-        if self._already_scoped(node, outvar, tenant_field, calcs_by_outvar):
+        if self._already_scoped(node, outvar, tenant_field, filter_exprs):
             return
 
         site_key = f"index::{outvar}::{coll}"
@@ -784,7 +768,7 @@ class _Rewriter:
         self.edits.append(_Edit(offset=offset, text=insertion, site_key=site_key, change=change_text))
         self.changes.append(change_text)
 
-    def rewrite_traversal(self, node: dict[str, Any], calcs_by_outvar: dict[str, dict[str, Any]]) -> None:
+    def rewrite_traversal(self, node: dict[str, Any], filter_exprs: list[dict[str, Any]]) -> None:
         """For a ``TraversalNode`` over a non-disjoint graph, add
         ``PRUNE <v>.<field> != @tenantId`` and ``FILTER <v>.<field> ==
         @tenantId``: the traversal stops at a vertex of another tenant
@@ -848,7 +832,7 @@ class _Rewriter:
             vertex_var=vertex_outvar,
             tenant_field=tenant_field,
             sentinel=self.tenant_id,
-            filter_exprs=[_expr(calc) for calc in calcs_by_outvar.values()],
+            filter_exprs=filter_exprs,
         ):
             return
         edge_outvar = (
@@ -959,17 +943,16 @@ def _walk_plan(
     """
     raw_nodes = plan.get("nodes")
     nodes: list[Any] = raw_nodes if isinstance(raw_nodes, list) else []
-    calcs_by_outvar = _gather_calcs_by_outvar(plan)
     for node in nodes:
         if not isinstance(node, dict):
             continue
         ntype = node.get("type")
         if ntype == "EnumerateCollectionNode":
-            rewriter.rewrite_enumerate(node, calcs_by_outvar)
+            rewriter.rewrite_enumerate(node, guarding_filter_exprs(nodes, node))
         elif ntype == "IndexNode":
-            rewriter.rewrite_index(node, calcs_by_outvar)
+            rewriter.rewrite_index(node, guarding_filter_exprs(nodes, node))
         elif ntype == "TraversalNode":
-            rewriter.rewrite_traversal(node, calcs_by_outvar)
+            rewriter.rewrite_traversal(node, guarding_filter_exprs(nodes, node))
         elif ntype == "SubqueryNode":
             sub_plan = node.get("subquery") or {}
             if isinstance(sub_plan, dict):
