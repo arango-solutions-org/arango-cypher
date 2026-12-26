@@ -1,5 +1,9 @@
 # Multi-Sub-Agent Implementation Prompts — Multi-tenant safety + v0.4+ tail
 
+> **Historical.** The prompts used to implement Waves 7–11 (multi-tenant MT-0 to MT-8 and the v0.4+ tail). Those waves have
+> shipped; the status columns and file paths below are as they were when the
+> prompts were written. Current status: [`multitenant_prd.md`](./multitenant_prd.md) §11 and [`PRD.md`](./PRD.md) §14.
+
 Date: 2026-05-06
 Derived from: [`multitenant_prd.md`](./multitenant_prd.md) (MT-0..MT-8), [`implementation_plan.md`](./implementation_plan.md) (v0.4+ residual tail)
 Companion to: [`agent_prompts.md`](./agent_prompts.md) (Waves 1–6 for v0.1..v0.4 work)
