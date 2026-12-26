@@ -1,6 +1,6 @@
 # arango-cypher-py — Product Requirements Document (Consolidated)
 
-**Status:** Active development · **v0.4.5**
+**Status:** Active development · **v0.4.6**
 **Last updated:** 2026-12-26
 **Owner:** arango-cypher-py maintainers
 
