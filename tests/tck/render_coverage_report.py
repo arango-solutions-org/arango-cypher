@@ -43,6 +43,14 @@ def _execution_cells(
     )
 
 
+def _render_command(execution: dict[str, Any] | None) -> str:
+    """The command that reproduces this report, with or without execution data."""
+    command = "./.venv/bin/python tests/tck/render_coverage_report.py"
+    if execution is not None:
+        command += " --execution-json tck-execution.json"
+    return command + " --write"
+
+
 def render_report(
     metrics: dict[str, Any],
     *,
@@ -67,7 +75,7 @@ def render_report(
         "# openCypher TCK coverage",
         "",
         f"> Generated: {generated_at}",
-        "> Command: `./.venv/bin/python tests/tck/render_coverage_report.py --write`",
+        f"> Command: `{_render_command(execution)}`",
         "",
         "## Scope and limitations",
         "",
@@ -138,10 +146,11 @@ def render_report(
             "| ---: | --- |",
         ]
     )
-    for reason, count in sorted(
-        metrics["harness_skip_reasons"].items(), key=lambda item: item[1], reverse=True
-    ):
+    skip_reasons = metrics["harness_skip_reasons"]
+    for reason, count in sorted(skip_reasons.items(), key=lambda item: item[1], reverse=True):
         lines.append(f"| {count} | {reason} |")
+    if not skip_reasons:
+        lines.append("| 0 | none: the harness measures every scenario |")
 
     lines.extend(
         [

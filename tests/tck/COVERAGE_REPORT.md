@@ -1,6 +1,6 @@
 # openCypher TCK coverage
 
-> Generated: 2026-08-06
+> Generated: 2026-12-26
 > Command: `./.venv/bin/python tests/tck/render_coverage_report.py --write`
 
 ## Scope and limitations
@@ -17,77 +17,66 @@ or translator rejects it. The Core subset excludes only `clauses/call`, `express
 
 | Population | Parses | Translates | Correctly rejects | Executes | TCK assertion passed (executed) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Full (3861 scenarios) | 3709 (96.1%) | 2409 (62.4%) | 267 (6.9%) | 2408 (62.4%) | 1296 (33.6%) |
-| Core (2805 scenarios) | 2703 (96.4%) | 2262 (80.6%) | 265 (9.4%) | 2261 (80.6%) | 1288 (45.9%) |
+| Full (3861 scenarios) | 3839 (99.4%) | 3177 (82.3%) | 660 (17.1%) | 3176 (82.3%) | 3152 (81.6%) |
+| Core (2805 scenarios) | 2784 (99.3%) | 2152 (76.7%) | 644 (23.0%) | 2151 (76.7%) | 2127 (75.8%) |
 
-The headline dry-run passability (translation or correct rejection) is **2676 / 3861 (69.3%)** for Full and **2527 / 2805 (90.1%)** for Core.
+The headline dry-run passability (translation or correct rejection) is **3837 / 3861 (99.4%)** for Full and **2796 / 2805 (99.7%)** for Core.
 
 ## Category breakdown
 
 | Category | Parseable | Translates | Correct rejections | Passable | Rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `clauses/call` (out of Core) | 2 / 52 | 0 / 52 | 2 / 52 | 2 / 52 | 3.8% |
-| `clauses/create` | 78 / 78 | 61 / 78 | 3 / 78 | 64 / 78 | 82.1% |
-| `clauses/delete` | 41 / 41 | 25 / 41 | 2 / 41 | 27 / 41 | 65.9% |
-| `clauses/match` | 379 / 381 | 271 / 381 | 100 / 381 | 371 / 381 | 97.4% |
-| `clauses/match-where` | 34 / 34 | 31 / 34 | 1 / 34 | 32 / 34 | 94.1% |
-| `clauses/merge` | 75 / 75 | 33 / 75 | 11 / 75 | 44 / 75 | 58.7% |
-| `clauses/remove` | 33 / 33 | 27 / 33 | 0 / 33 | 27 / 33 | 81.8% |
-| `clauses/return` | 63 / 63 | 46 / 63 | 6 / 63 | 52 / 63 | 82.5% |
-| `clauses/return-orderby` | 35 / 35 | 25 / 35 | 3 / 35 | 28 / 35 | 80.0% |
-| `clauses/return-skip-limit` | 31 / 31 | 31 / 31 | 0 / 31 | 31 / 31 | 100.0% |
-| `clauses/set` | 53 / 53 | 34 / 53 | 0 / 53 | 34 / 53 | 64.2% |
-| `clauses/union` | 12 / 12 | 10 / 12 | 0 / 12 | 10 / 12 | 83.3% |
-| `clauses/unwind` | 14 / 14 | 12 / 14 | 0 / 14 | 12 / 14 | 85.7% |
-| `clauses/with` | 29 / 29 | 19 / 29 | 2 / 29 | 21 / 29 | 72.4% |
-| `clauses/with-orderBy` | 292 / 292 | 215 / 292 | 39 / 292 | 254 / 292 | 87.0% |
-| `clauses/with-skip-limit` | 9 / 9 | 8 / 9 | 0 / 9 | 8 / 9 | 88.9% |
-| `clauses/with-where` | 19 / 19 | 12 / 19 | 0 / 19 | 12 / 19 | 63.2% |
-| `expressions/aggregation` | 35 / 35 | 22 / 35 | 7 / 35 | 29 / 35 | 82.9% |
-| `expressions/boolean` | 150 / 150 | 81 / 150 | 69 / 150 | 150 / 150 | 100.0% |
-| `expressions/comparison` | 64 / 72 | 60 / 72 | 0 / 72 | 60 / 72 | 83.3% |
+| `clauses/call` (out of Core) | 51 / 52 | 36 / 52 | 16 / 52 | 52 / 52 | 100.0% |
+| `clauses/create` | 78 / 78 | 65 / 78 | 13 / 78 | 78 / 78 | 100.0% |
+| `clauses/delete` | 41 / 41 | 37 / 41 | 4 / 41 | 41 / 41 | 100.0% |
+| `clauses/match` | 379 / 381 | 139 / 381 | 241 / 381 | 380 / 381 | 99.7% |
+| `clauses/match-where` | 34 / 34 | 32 / 34 | 2 / 34 | 34 / 34 | 100.0% |
+| `clauses/merge` | 75 / 75 | 62 / 75 | 13 / 75 | 75 / 75 | 100.0% |
+| `clauses/remove` | 33 / 33 | 33 / 33 | 0 / 33 | 33 / 33 | 100.0% |
+| `clauses/return` | 63 / 63 | 56 / 63 | 7 / 63 | 63 / 63 | 100.0% |
+| `clauses/return-orderby` | 35 / 35 | 32 / 35 | 3 / 35 | 35 / 35 | 100.0% |
+| `clauses/return-skip-limit` | 31 / 31 | 17 / 31 | 13 / 31 | 30 / 31 | 96.8% |
+| `clauses/set` | 53 / 53 | 53 / 53 | 0 / 53 | 53 / 53 | 100.0% |
+| `clauses/union` | 12 / 12 | 8 / 12 | 4 / 12 | 12 / 12 | 100.0% |
+| `clauses/unwind` | 14 / 14 | 14 / 14 | 0 / 14 | 14 / 14 | 100.0% |
+| `clauses/with` | 29 / 29 | 25 / 29 | 4 / 29 | 29 / 29 | 100.0% |
+| `clauses/with-orderBy` | 292 / 292 | 223 / 292 | 69 / 292 | 292 / 292 | 100.0% |
+| `clauses/with-skip-limit` | 9 / 9 | 9 / 9 | 0 / 9 | 9 / 9 | 100.0% |
+| `clauses/with-where` | 19 / 19 | 19 / 19 | 0 / 19 | 19 / 19 | 100.0% |
+| `expressions/aggregation` | 35 / 35 | 35 / 35 | 0 / 35 | 35 / 35 | 100.0% |
+| `expressions/boolean` | 150 / 150 | 32 / 150 | 118 / 150 | 150 / 150 | 100.0% |
+| `expressions/comparison` | 72 / 72 | 69 / 72 | 0 / 72 | 69 / 72 | 95.8% |
 | `expressions/conditional` | 13 / 13 | 13 / 13 | 0 / 13 | 13 / 13 | 100.0% |
 | `expressions/existentialSubqueries` | 9 / 10 | 9 / 10 | 1 / 10 | 10 / 10 | 100.0% |
-| `expressions/graph` | 61 / 61 | 60 / 61 | 0 / 61 | 60 / 61 | 98.4% |
-| `expressions/list` | 185 / 185 | 172 / 185 | 1 / 185 | 173 / 185 | 93.5% |
-| `expressions/literals` | 101 / 131 | 101 / 131 | 19 / 131 | 120 / 131 | 91.6% |
-| `expressions/map` | 44 / 44 | 44 / 44 | 0 / 44 | 44 / 44 | 100.0% |
+| `expressions/graph` | 61 / 61 | 44 / 61 | 17 / 61 | 61 / 61 | 100.0% |
+| `expressions/list` | 185 / 185 | 133 / 185 | 50 / 185 | 183 / 185 | 98.9% |
+| `expressions/literals` | 114 / 131 | 107 / 131 | 24 / 131 | 131 / 131 | 100.0% |
+| `expressions/map` | 44 / 44 | 38 / 44 | 6 / 44 | 44 / 44 | 100.0% |
 | `expressions/mathematical` | 5 / 6 | 5 / 6 | 1 / 6 | 6 / 6 | 100.0% |
 | `expressions/null` | 44 / 44 | 44 / 44 | 0 / 44 | 44 / 44 | 100.0% |
-| `expressions/path` | 7 / 7 | 5 / 7 | 0 / 7 | 5 / 7 | 71.4% |
-| `expressions/pattern` | 50 / 50 | 48 / 50 | 0 / 50 | 48 / 50 | 96.0% |
+| `expressions/path` | 7 / 7 | 3 / 7 | 2 / 7 | 5 / 7 | 71.4% |
+| `expressions/pattern` | 50 / 50 | 32 / 50 | 18 / 50 | 50 / 50 | 100.0% |
 | `expressions/precedence` | 104 / 104 | 104 / 104 | 0 / 104 | 104 / 104 | 100.0% |
-| `expressions/quantifier` | 544 / 604 | 544 / 604 | 0 / 604 | 544 / 604 | 90.1% |
+| `expressions/quantifier` | 604 / 604 | 592 / 604 | 12 / 604 | 604 / 604 | 100.0% |
 | `expressions/string` | 32 / 32 | 32 / 32 | 0 / 32 | 32 / 32 | 100.0% |
-| `expressions/temporal` (out of Core) | 1004 / 1004 | 147 / 1004 | 0 / 1004 | 147 / 1004 | 14.6% |
-| `expressions/typeConversion` | 47 / 47 | 47 / 47 | 0 / 47 | 47 / 47 | 100.0% |
+| `expressions/temporal` (out of Core) | 1004 / 1004 | 989 / 1004 | 0 / 1004 | 989 / 1004 | 98.5% |
+| `expressions/typeConversion` | 47 / 47 | 25 / 47 | 22 / 47 | 47 / 47 | 100.0% |
 | `useCases/countingSubgraphMatches` | 11 / 11 | 11 / 11 | 0 / 11 | 11 / 11 | 100.0% |
 
 ## Top dry-run blockers
 
 | Count | Failure reason |
 | ---: | --- |
-| 372 | `Unsupported function in v0: datetime` |
-| 112 | `Unsupported function in v0: time` |
-| 110 | `Unsupported function in v0: localtime` |
-| 66 | `Unsupported function in v0: datetime.truncate` |
-| 64 | `Unsupported function in v0: duration` |
-| 46 | `Unsupported function in v0: localdatetime.truncate` |
-| 34 | `Unsupported function in v0: date.truncate` |
-| 33 | `Updating clauses are not supported in v0` |
-| 22 | `MATCH is required before WITH in v0 subset` |
-| 20 | `Cypher syntax error at 11:31: no viable alternative at input` |
-| 15 | `Unsupported function in v0: count` |
-| 13 | `Unsupported expression node: NoneType` |
-| 13 | `Unsupported function in v0: time.truncate` |
-| 12 | `Unsupported function in v0: localtime.truncate` |
-| 11 | `Unsupported function in v0: collect` |
+| 20 | `MATCH is required before WITH in v0 subset` |
+| 2 | `MATCH after WITH before SET/DELETE/REMOVE is not supported` |
+| 1 | `SKIP with a value computed at run time (((((RAND() == null) ` |
+| 1 | `Shared relationship variables across pattern parts not suppo` |
 
 ## Harness exclusions
 
 | Count | Reason |
 | ---: | --- |
-| 50 | procedure step |
+| 0 | none: the harness measures every scenario |
 
 ## Reproduce
 

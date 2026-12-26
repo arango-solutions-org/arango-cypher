@@ -266,8 +266,8 @@ The Cypher `WHERE` clause translates to AQL `FILTER` conditions. Key points:
 * **String matching:** Cypher’s `=~` (regex), `STARTS WITH`, `ENDS WITH`, `CONTAINS` map to AQL’s string functions or operators:
 
   * Regex `=~` can be done with AQL’s `=~` operator (AQL supports regex matching operator as well).
-  * `STARTS WITH "prefix"` -> use `LIKE(prefix% )` or `SUBSTRING` check: e.g. `FILTER LIKE(name, "prefix%", true)` for case-insensitive, or `FILTER POSITION(name, "prefix") == 0` (position 0 means starts with).
-  * `CONTAINS(substring)` -> AQL doesn’t have a direct `CONTAINS` function for strings, but you can use `LIKE("%substring%")` or `POSITION(name, substring)` to see if the substring occurs (returns index or -1).
+  * `STARTS WITH "prefix"` -> `STARTS_WITH(name, "prefix")` (this is what the transpiler emits; `LIKE(name, "prefix%", true)` is the case-insensitive alternative).
+  * `CONTAINS "substring"` -> `CONTAINS(name, "substring")`, AQL's string function (with a third argument `true` it returns the index, or -1). `POSITION()` is an array function; the string position function is `FIND_FIRST()`.
   * `ENDS WITH "suffix"` -> check ending via `SUBSTRING(name, LENGTH(name)-LENGTH("suffix"), LENGTH("suffix")) == "suffix"` or use `LIKE("%suffix")`.
 
   For example, `WHERE u.email ENDS WITH "@example.com"` in Cypher would translate to:
@@ -342,7 +342,7 @@ Cypher’s `OPTIONAL MATCH` tries to match a pattern and, if the pattern is not 
 
 **Translation strategy:**
 
-1. **Basic approach – subquery with `FIRST`**: Run a subquery to fetch the optional part, and use `LET` to capture the result (or null if none). The `FIRST()` function is handy because it returns the first element of a subquery, or `null` if the subquery returns empty.
+1. **Basic approach – subquery with a one-row fallback**: Run a subquery to fetch the optional part into a `LET`, then loop over its rows, or over a single empty row when it returned none: `LET rows = (…) FOR row IN (LENGTH(rows) > 0 ? rows : [{}])`. This keeps one output row per match, as Cypher does, and one row with nulls when nothing matches; it is the form the transpiler emits. `LET x = FIRST(subquery)` is simpler but keeps only the first match, so it is correct only when at most one match is possible.
 2. Ensure the main query (outer loop) always yields a result for each main item, even if the optional part is missing (hence defaulting to null).
 
 **Example:** “List all devices and their owner user if one exists.” Suppose `OWNED_BY` is a relationship from User to Device (a device may or may not have an owning user). In Cypher:
@@ -394,7 +394,7 @@ This does the same: `INBOUND d owns` traverses any incoming “owns” edge to f
 
 **Multiple optional matches:** If a Cypher query has multiple OPTIONAL MATCH parts attaching different optional data, you can do multiple subqueries, each with its own LET variable. Each one adds a potential null field if not found. Be mindful that each subquery is an independent lookup, so performance can be a consideration (but Arango’s optimizer might handle some efficiently especially if indexed).
 
-**Ensure correct null usage:** The projection uses a ternary (`?:`) operator or an `IF` function implicitly with `u != null ? u.name : null` to avoid accessing `u.name` when `u` is null (which would error). The LLM should include this check or use AQL’s safe navigation if it existed (AQL doesn’t have optional chaining, so explicit check is needed as above).
+**Ensure correct null usage:** The projection uses a ternary (`?:`) operator or an `IF` function implicitly with `u != null ? u.name : null` to make the intent explicit. AQL itself is null-safe here: accessing an attribute of `null` yields `null` rather than an error, which is why the transpiler can emit plain `u.name` on an optional variable.
 
 **Optional relationship existence (no new data needed):** Sometimes, Cypher’s OPTIONAL MATCH is used just to check if something exists (and maybe filter based on that). For example, “find devices that have no connections” could be done as:
 
@@ -416,7 +416,7 @@ FOR d IN Device
 
 Here `anyConn` will be `1` if an outbound connection exists (since the subquery returns at least one 1), or `null` if none. Filtering `== null` keeps only devices with no outgoing connection. (We could similarly check inbound if needed or both directions using ANY).
 
-**Summary:** Use `LET var = FIRST(subquery)` for optional matches. It’s a robust pattern to ensure the outer results aren’t lost when the optional part is missing. The LLM should be careful to place any subsequent FILTER on the optional part outside the subquery appropriately, or inside if the filter pertains only to the optional pattern.
+**Summary:** Use a subquery with a one-row fallback for optional matches (`LET rows = (…) FOR row IN (LENGTH(rows) > 0 ? rows : [{}])`); use `LET var = FIRST(subquery)` only when at most one match is possible. It’s a robust pattern to ensure the outer results aren’t lost when the optional part is missing. The LLM should be careful to place any subsequent FILTER on the optional part outside the subquery appropriately, or inside if the filter pertains only to the optional pattern.
 
 ---
 
@@ -583,7 +583,7 @@ Cypher can return paths or check for patterns of variable length. In AQL:
 
 * **All paths vs any path**: Cypher by default with variable length will find all paths satisfying the pattern (up to length, with possible repeats unless prevented). AQL’s traversal will also find all reachable vertices (you can get distinct vertices or even request distinct paths if needed via options). By default, Arango might not return duplicate vertices along different paths unless you use the `path` variable.
 
-* **Avoiding cycles**: Arango’s traversal avoids revisiting nodes by default in a single traversal (it has a default uniqueness constraint on vertices along a path). Cypher can revisit nodes in longer patterns unless you explicitly prevent it. Generally, the translations will naturally avoid infinite loops, but be aware if a Cypher pattern allowed revisiting and you need to mimic that (Arango allows control via OPTIONS like `uniqueVertices`). The default is usually to not revisit the same vertex on the same path.
+* **Avoiding cycles**: Arango’s traversal does not check vertex uniqueness by default (`uniqueVertices: "none"`); what it does check by default is that no edge repeats on a path (`uniqueEdges: "path"`), which is also Cypher's rule for relationships. Cypher can revisit nodes in longer patterns unless you explicitly prevent it. Generally, the translations will naturally avoid infinite loops, but be aware if a Cypher pattern allowed revisiting and you need to mimic that (Arango allows control via OPTIONS like `uniqueVertices`). Set `uniqueVertices: "path"` to forbid revisiting a vertex on the same path.
 
 #### 8.3 Shortest Path Queries
 
@@ -630,7 +630,7 @@ RETURN (
 
 This wraps the traversal in parentheses, which in AQL yields a single array of the `v.hostname` values. So the final result would be `[ ["Router-A", "Switch-5", "Firewall", "Server-X"] ]` (array within array, because AQL always returns an array of results, but you can omit the extra nesting by returning the subquery result directly if it’s top-level).
 
-**All Shortest Paths:** If Cypher’s `allShortestPaths` is needed, Arango has an `ALL_SHORTEST_PATHS` traversal syntax (similar usage but returns all equal-length shortest paths). The LLM can use `ALL SHORTEST_PATH` if multiple shortest paths are desired. Example:
+**All Shortest Paths:** If Cypher’s `allShortestPaths` is needed, Arango has an `ALL_SHORTEST_PATHS` traversal syntax (similar usage but returns all equal-length shortest paths). The LLM can use `ALL_SHORTEST_PATHS` if multiple shortest paths are desired. Example:
 
 ```js
 FOR p IN ANY ALL_SHORTEST_PATHS start TO goal connected_to
@@ -653,13 +653,13 @@ LET path = FIRST(
 RETURN path != null
 ```
 
-This is a bit contrived; Arango may have a function or there’s a graph function `GRAPH_SHORTEST_PATH` to use in a different way. But essentially, use a traversal or shortest path and see if you got something.
+This is a bit contrived. But essentially, use a traversal or shortest path and see if you got something.
 
 #### 8.4 General Traversal Tips
 
 * **Limiting breadth/depth:** Arango allows a `PRUNE` condition to stop traversing certain branches early (e.g., `PRUNE condition`). If the Cypher query had something like `MATCH (n:Node)-[:REL*..]->(m) WHERE someConditionAlongPath`, sometimes using PRUNE is more efficient than traversing everything and filtering later. E.g., `PRUNE v.status == "inactive"` to stop going further when hitting an inactive node.
 
-* **Unique vs repeated vertices:** By default, AQL traversals have a depth-first search (DFS) order and do not revisit vertices on the same path. You can change to breadth-first with `OPTIONS { order: "bfs" }` if needed (for example, to find shortest paths via traversal by layering, though now we have shortest path built-in). Usually, you don’t need to set this unless you care about traversal order or path enumeration specifics.
+* **Unique vs repeated vertices:** By default, AQL traversals run depth-first (DFS), with no vertex uniqueness check (`uniqueVertices: "none"`) and no repeated edge on a path (`uniqueEdges: "path"`). You can change to breadth-first with `OPTIONS { order: "bfs" }` if needed (for example, to find shortest paths via traversal by layering, though now we have shortest path built-in). Usually, you don’t need to set this unless you care about traversal order or path enumeration specifics.
 
 * **Graph name vs collection:** If a **named graph** is defined in ArangoDB containing your vertex and edge collections, you can use the `GRAPH "<graphName>"` syntax. For example:
 
@@ -709,7 +709,7 @@ Cypher has many built-in functions (string, numeric, date, list operations). Ara
 
 * **Type conversion:** Cypher’s toInteger, toFloat, toString -> AQL will automatically cast in many cases or has functions like `TO_NUMBER()`, `TO_STRING()`, etc.
 
-* **NULL coalescing:** Cypher’s `coalesce(expr1, expr2, ...)` returns first non-null. In AQL, you can simulate this with the logical OR operator because of how it handles truthy/falsy: e.g., `expr1 || expr2` will return expr1 if it’s not null/false/empty, otherwise expr2. Be careful, `0` or empty string are falsy too, so this might skip them. Alternatively, AQL has no direct coalesce function, but you can use the ternary operator: `expr1 != null ? expr1 : expr2`. For multiple, nest it. There is also a function `NVL(val, default)` that returns default if val is null (similar to coalesce for two arguments).
+* **NULL coalescing:** Cypher’s `coalesce(expr1, expr2, ...)` returns first non-null. In AQL, you can simulate this with the logical OR operator because of how it handles truthy/falsy: e.g., `expr1 || expr2` will return expr1 if it’s not null/false/empty, otherwise expr2. Be careful, `0` or empty string are falsy too, so this might skip them. The direct equivalent is `NOT_NULL(expr1, expr2, ...)`, which returns its first non-null argument; that is what the transpiler emits for `coalesce`. The ternary `expr1 != null ? expr1 : expr2` also works.
 
 * **Existential subquery:** Cypher’s `EXISTS{ MATCH ... }` can be translated to a subquery that returns a boolean. E.g., `FILTER LENGTH(FOR ... RETURN 1) > 0` to simulate existence. Or simply use `ANY` with a subquery.
 
@@ -730,7 +730,7 @@ Cypher has many built-in functions (string, numeric, date, list operations). Ara
 
 * Cypher: `RETURN substring(d.ip, 0, 7)` -> AQL: `RETURN SUBSTRING(d.ip, 0, 7)`.
 
-* Cypher: `WHERE n.name STARTS WITH "A"` -> AQL: `FILTER LIKE(n.name, "A%", true)` (the `true` for case-insensitive if needed).
+* Cypher: `WHERE n.name STARTS WITH "A"` -> AQL: `FILTER STARTS_WITH(n.name, "A")` (or `LIKE(n.name, "A%", true)` for a case-insensitive match).
 
 * Cypher: `RETURN COUNT { (d)--() }` (number of connections of a node d). Arango doesn’t have a direct equivalent, but you can do:
 
@@ -874,7 +874,7 @@ When converting Cypher to AQL, be wary of the following pitfalls and differences
 
 * **Missing Graph Context:** Cypher can match patterns without explicitly naming which relationship collection because Neo4j inherently knows relationship types. In AQL, you must specify the edge collection or a named graph. If the user hasn’t defined which edge collection corresponds to a given relationship type, the LLM should clarify or pick a logical name. (We assumed e.g. `CONNECTED_TO` relationship corresponds to `connected_to` edge collection, etc.) A wrong edge collection yields incorrect results.
 
-* **Optional match dropping results:** If you attempt to translate an OPTIONAL pattern with a simple traversal, you might inadvertently drop cases where the optional part is absent (because the traversal loop won’t execute). Always use the `LET ... = FIRST(subquery)` method for optional relationships to preserve the outer result. A common mistake is to try something like:
+* **Optional match dropping results:** If you attempt to translate an OPTIONAL pattern with a simple traversal, you might inadvertently drop cases where the optional part is absent (because the traversal loop won’t execute). Always use the subquery-with-fallback method (`LET rows = (…) FOR row IN (LENGTH(rows) > 0 ? rows : [{}])`) for optional relationships to preserve the outer result. A common mistake is to try something like:
 
   ```js
   FOR d IN Device
@@ -913,9 +913,9 @@ When converting Cypher to AQL, be wary of the following pitfalls and differences
 
   * Doing a subquery in a LET for optional is fine, but doing it in a naive way in a hot loop could be costly. The LLM should prefer traversals or direct index lookups where possible. For example, if matching by an indexed property, that’s good. If doing a subquery that scans a whole collection for each outer iteration, that’s potentially slow. In our optional example, we scanned all User for each Device – that’s not ideal. A better approach if possible: if the edge is from device to user (or vice versa), just do one edge lookup (which is indexed) and one document fetch. We did that in the simplified version with `FOR u IN INBOUND d owns` which uses the edge index. So the LLM should try to utilize edge traversals or direct lookups instead of full collection scans.
   * Large traversal depth without filters can be expensive. If Cypher had a broad pattern, maybe Arango might struggle if not using proper indexes or if the graph is large. The LLM might hint at adding appropriate indexes (e.g., on properties used in FILTER or maybe on \_to if doing manual joins, though \_to is covered by edge index by default).
-  * If the Cypher query is looking for a specific node by property and then traversing, ensure the property is indexed in Arango for efficiency. Arango supports hash, skiplist, etc., indexes. AQL queries can use those indexes in the FILTER stage.
+  * If the Cypher query is looking for a specific node by property and then traversing, ensure the property is indexed in Arango for efficiency. Arango supports persistent (the general-purpose kind), inverted, geo and other indexes. AQL queries can use those indexes in the FILTER stage.
 
-* **Arango specific:** Remember ArangoDB’s traversal by default does *depth-first*. Cypher’s pattern doesn’t specify search order (Neo4j does some efficient expansions). Usually, it doesn’t matter, but if someone expects a certain order of results, it might differ. Only relevant if the query cares about ordering by path length or such implicitly. If needed, you can specify `OPTIONS { bfs: true }` in AQL to traverse breadth-first (especially if wanting shortest path by unweighted traversal without using the shortest path function, BFS ensures the first time you reach a node is shortest path).
+* **Arango specific:** Remember ArangoDB’s traversal by default does *depth-first*. Cypher’s pattern doesn’t specify search order (Neo4j does some efficient expansions). Usually, it doesn’t matter, but if someone expects a certain order of results, it might differ. Only relevant if the query cares about ordering by path length or such implicitly. If needed, you can specify `OPTIONS { order: "bfs" }` in AQL to traverse breadth-first (especially if wanting shortest path by unweighted traversal without using the shortest path function, BFS ensures the first time you reach a node is shortest path).
 
 * **No direct equivalent of APOC (Neo4j procedures):** If Cypher query uses special procedures (like `apoc.path.expand` or others), the LLM should try to replicate with AQL logic or note inability. For example, APOC for all simple paths would be complex to do in AQL; probably out of scope unless explicitly needed.
 
@@ -927,7 +927,7 @@ When converting Cypher to AQL, be wary of the following pitfalls and differences
 
 ArangoDB’s query optimizer and execution model differ from Neo4j’s. Here are tips to ensure the translated queries run efficiently:
 
-* **Use Indexes for Vertex Lookups:** If the Cypher query uses a property to find start nodes (e.g. `MATCH (u:User {email:"x"})`), make sure the corresponding AQL uses an indexed field. In Arango, create a hash index on `User.email` in this case. The LLM’s translation should assume an index is present or advise it. Arango’s explain plan will show if it uses an index for the FILTER. If not, consider adding one. (While the LLM can’t create indexes, it can suggest in documentation that certain fields be indexed for performance.)
+* **Use Indexes for Vertex Lookups:** If the Cypher query uses a property to find start nodes (e.g. `MATCH (u:User {email:"x"})`), make sure the corresponding AQL uses an indexed field. In Arango, create a persistent index on `User.email` in this case. The LLM’s translation should assume an index is present or advise it. Arango’s explain plan will show if it uses an index for the FILTER. If not, consider adding one. (While the LLM can’t create indexes, it can suggest in documentation that certain fields be indexed for performance.)
 
 * **Edge Index utilization:** ArangoDB automatically indexes `_from` and `_to` on edge collections. Using the traversal (`FOR v IN OUTBOUND/In...`) will automatically use this index to find connected vertices quickly. Even manual filtering like `FOR e IN edges FILTER e._from == someId` will use the edge index on \_from. So leverage that pattern instead of joining on arbitrary fields.
 
@@ -944,7 +944,7 @@ ArangoDB’s query optimizer and execution model differ from Neo4j’s. Here are
 
   This prunes branches where the device isn’t a router to avoid deep traversal there. (Caveat: ensure logic fits requirement).
 
-* **Use `OPTIONS { uniqueVertices: "global" }` if needed:** By default, Arango traversal ensures no vertex is visited twice in the *same path*, but it could visit it via a different path. If the graph has cycles and you worry about endless loops or redundant visits, and you want each vertex only once total, you can set `uniqueVertices: "global"`. But this means you won’t get two different paths to the same vertex as separate outputs. Cypher’s default is to allow different paths even if they end at same node. So normally keep default uniqueness (which is "path"). But for certain algorithms, global uniqueness can save work.
+* **Use `OPTIONS { uniqueVertices: "global" }` if needed:** By default (`uniqueVertices: "none"`), Arango traversal does not stop a vertex from being visited again, on the same path or another; `"path"` forbids it within a path. If the graph has cycles and you worry about endless loops or redundant visits, and you want each vertex only once total, you can set `uniqueVertices: "global"`. But this means you won’t get two different paths to the same vertex as separate outputs. Cypher’s default is to allow different paths even if they end at same node. So normally keep the default vertex uniqueness (`"none"`; edges default to `"path"`). But for certain algorithms, global uniqueness can save work.
 
 * **Projection vs returning whole doc:** If a document has a lot of fields and you only need one or two, it can be slightly more efficient to return an object with just those fields (less network transfer, etc.). Within the query, Arango still had to read the whole doc from disk, but sending less data out is beneficial if result sets are large. The LLM can choose to return just needed fields to keep output concise.
 

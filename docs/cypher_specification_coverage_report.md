@@ -1,5 +1,13 @@
 # Cypher Specification Coverage Assessment
 
+> **Historical assessment (2026-08-06, v0.2.0).** Nearly every figure and gap
+> below has since changed: TCK conformance on a live ArangoDB is 3,812 / 3,861
+> (98.7%, `tests/tck/execution_ledger.tsv`, 2026-11-23), and `CALL` procedures,
+> temporal functions, multi-type hops, multi-part write pipelines and write
+> clauses in the profile have all moved. For current status see
+> [`cypher_tck_conformance_plan.md`](./cypher_tck_conformance_plan.md) and
+> [`cypher_capability_matrix.md`](./cypher_capability_matrix.md).
+
 **Assessment date:** 2026-08-06  
 **Project version:** 0.2.0  
 **Scope:** `arango_cypher.translate_v0` translating Cypher to AQL

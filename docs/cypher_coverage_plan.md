@@ -1,5 +1,12 @@
 # Cypher Coverage Completion Plan
 
+> **Historical record (2026-06-23).** This plan covered the 22-query FinReflectKG
+> benchmark and WP-V1; it is complete. Several gaps it lists as open have since
+> closed: multi-type hops `[:A|B]`, `UNWIND … WITH … <write>` (as a
+> multi-statement plan, WP-6) and three-valued list quantifiers. For the openCypher
+> TCK status see [`cypher_tck_conformance_plan.md`](./cypher_tck_conformance_plan.md);
+> for per-feature status see [`cypher_capability_matrix.md`](./cypher_capability_matrix.md).
+
 **Status:** Transpiler coverage (M1+M2) **complete: 22/22**. Semantics (M3): WP-S1
 done; WP-S2 done (incl. S2c); WP-S3 done (incl. S3c).
 **Owner:** transpiler / NL→Cypher
