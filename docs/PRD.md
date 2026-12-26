@@ -291,6 +291,16 @@ Endpoint families (all under `arango_cypher.service`):
 - **Connection & session** — `POST /connect`, `POST /disconnect`,
   `GET /connections`, `GET /connect/defaults`, `GET`/`POST /connect/platform`,
   `GET /connect/platform/diagnostics` (§13, platform sessions).
+  `POST /connect` refuses a cloud-metadata target (169.254.169.254,
+  100.100.100.200, `fd00:ec2::254`, `metadata.google.internal`, …) with a
+  400, and in `ARANGO_CYPHER_PUBLIC_MODE` a private, loopback or link-local
+  address too, unless `ARANGO_CYPHER_CONNECT_ALLOWED_HOSTS` lists the host.
+  The guard never resolves a name, so it reads every spelling of an address
+  that reaches it without DNS: decimal (`2852039166`), hex, octal and short
+  (`169.254.43518`) IPv4 forms, read as `inet_aton` reads them; an
+  IPv4-mapped IPv6 address (`[::ffff:169.254.169.254]`) as its IPv4
+  address; and a host with a final dot (`metadata.google.internal.`) as the
+  same host (`_check_connect_target`, `tests/test_service_ssrf_guard.py`).
 - **Cypher → AQL** — `POST /translate`, `POST /execute`, `POST /validate`,
   `POST /explain`, `POST /aql-profile`, `GET /cypher-profile`.
   `POST /execute` and `POST /execute-aql` take an optional `max_rows`
