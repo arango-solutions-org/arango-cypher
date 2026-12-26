@@ -350,10 +350,12 @@ the request names. Keys hold hashes, never a session token or a username. A
 key idle for a full minute has refilled and is forgotten. Not limited: routes
 that read no database (`/health`, `/connect/defaults`, `/cypher-profile`,
 `/sample-queries`, `/tools/schemas`, `/disconnect`, `GET /connect/platform`,
-`/connect/platform/diagnostics`) and `POST /connect/platform`, which only the
-platform gateway reaches, after it has authenticated the caller.
-`tests/test_service_rate_limits.py` fails when a new route is neither limited
-nor on that list.
+`/connect/platform/diagnostics`), the Workbench's static files (`/`, `/ui`,
+`/frontend`, `/assets`, the icons; registered only when `ui/dist` is built),
+and `POST /connect/platform`, which only the platform gateway reaches, after
+it has authenticated the caller. `tests/test_service_rate_limits.py` fails
+when a new route is neither limited nor on that list, with or without a built
+UI.
 - **Mined examples** — `GET /examples` (session-scoped; §10, "Mined examples").
 - **Error inbox** — the service files its own bugs as issues in a private
   GitHub repository (`ARANGO_CYPHER_ISSUE_REPO`, with a fine-grained token
@@ -2054,7 +2056,7 @@ React + TypeScript + Vite + CodeMirror 6 + Cytoscape.js + Tailwind (UI).
 | FastAPI service (connection/translate/NL/schema/mapping/corrections/tools) | **Done** |
 | Cypher Workbench UI (chat-first redesign, schema graph, results, history, learning) | **Done** (debug/demo scope) |
 | Neo4j cross-validation (Movies 20/20, Northwind 14/14) | **Done** (34/34 re-verified 2026-08-06) |
-| LDBC SNB benchmark (§12.1) | **Correctness done, performance in progress.** Phase 0 (WP-31 to WP-34) and Phase 1 (WP-35 to WP-42) are complete, and milestones M2 and M3 were achieved on 2026-10-29: every operation in subset matches the Neo4j oracle on PG and LPG, with no `translates_wrong` cell. The live mapping diff (LDBC-2) and the benchmark runner with its nightly workflow (LDBC-6, WP-43) are done. Open: SF0.1 and SF1 data and runs (LDBC-8; LDBC publishes no SF0.1 in the loader's format), the optimisation loop (WP-44), then the hybrid layout. Current figures are in `tests/ldbc/execution_ledger.tsv` and `translation_ledger.tsv`; they are intentionally not inlined here |
+| LDBC SNB benchmark (§12.1) | **Correctness done, performance in progress.** Phase 0 (WP-31 to WP-34) and Phase 1 (WP-35 to WP-42) are complete, and milestones M2 and M3 were achieved on 2026-10-29: every operation in subset matches the Neo4j oracle on PG and LPG, with no `translates_wrong` cell. The live mapping diff (LDBC-2) and the benchmark runner with its nightly workflow (LDBC-6, WP-43) are done. Open: SF1 data and the SF0.1 and SF1 performance runs on the dedicated VM (LDBC-8; SF0.1 is generated with Datagen, §12.1), the optimisation loop (WP-44), then the hybrid layout. Current figures are in `tests/ldbc/execution_ledger.tsv` and `translation_ledger.tsv`; they are intentionally not inlined here |
 | Multi-tenant Layers 1, 2, 4, 5, 6 | **Done** |
 | Multi-tenant Layer 3 (Cypher AST injection) route wiring | **Partial** (core done) |
 | Multi-tenant Layer 0 (storage) | **Partial** |

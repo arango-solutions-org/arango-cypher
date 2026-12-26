@@ -228,18 +228,68 @@ _UNLIMITED = {
 }
 _LIMITERS = {"_check_compute_rate_limit", "_check_nl_rate_limit"}
 
+# The Workbench's static files, served by ``arango_cypher.service.ui``. They
+# read no database. The module registers them only when ``ui/dist`` exists,
+# so a checkout with a built UI has them and CI, which builds none, does not;
+# either way the check below must give the same answer.
+_UI_MODULE = "arango_cypher.service.ui"
+_UI_STATIC = {
+    (method, path)
+    for path in (
+        "/",
+        "/ui",
+        "/ui/",
+        "/ui/{full_path:path}",
+        "/frontend",
+        "/frontend/",
+        "/frontend/{full_path:path}",
+        "/assets/{asset_path:path}",
+    )
+    for method in ("GET", "HEAD")
+} | {("GET", "/favicon.svg"), ("GET", "/icons.svg")}
 
-def _api_routes() -> list[tuple[str, str, set[str]]]:
+
+def _api_routes() -> list[tuple[str, str, set[str], str]]:
     out = []
     for route in svc.app.routes:
         if not isinstance(route, APIRoute):
             continue
         deps = {getattr(d.call, "__name__", "") for d in route.dependant.dependencies}
+        module = getattr(route.endpoint, "__module__", "")
         for method in route.methods:
-            out.append((method, route.path, deps))
+            out.append((method, route.path, deps, module))
     return out
 
 
+def _unlimited_routes() -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """The routes with no rate limit, split into (API, UI static files)."""
+    api: set[tuple[str, str]] = set()
+    ui: set[tuple[str, str]] = set()
+    for method, path, deps, module in _api_routes():
+        if deps & _LIMITERS:
+            continue
+        (ui if module == _UI_MODULE else api).add((method, path))
+    return api, ui
+
+
 def test_every_route_is_rate_limited_or_listed() -> None:
-    unlimited = {(m, p) for m, p, deps in _api_routes() if not deps & _LIMITERS}
-    assert unlimited == _UNLIMITED
+    api, ui = _unlimited_routes()
+    assert api == _UNLIMITED
+    # Present only with a built UI; when present, each one must be listed, so
+    # a new route in the UI module has to choose too.
+    assert ui <= _UI_STATIC, f"unlisted UI routes: {sorted(ui - _UI_STATIC)}"
+
+
+def test_ui_static_routes_take_no_dependencies() -> None:
+    # A UI route that needed a dependency (a session, a database) would be
+    # doing more than serving a file, and would need a rate limit instead.
+    for method, path, deps, module in _api_routes():
+        if module == _UI_MODULE:
+            assert not deps, f"{method} {path} has dependencies {sorted(deps)}"
+
+
+def test_the_ui_split_does_not_hide_an_api_route() -> None:
+    # Only routes defined in the UI module are set aside; an unlimited API
+    # route is still caught, whether or not the UI is built.
+    api_paths = {path for _, path, _, module in _api_routes() if module != _UI_MODULE}
+    assert not api_paths & {path for _, path in _UI_STATIC}
