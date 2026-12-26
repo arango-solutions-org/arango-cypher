@@ -1756,7 +1756,11 @@ scope: `DOCUMENT()` (`DOCUMENT_CALL`), `CALL()` / `APPLY()`
 (`DYNAMIC_FUNCTION_CALL`, whatever function they name) and user-defined
 functions (`USER_FUNCTION_CALL`). So `startNode(r)` / `endNode(r)` and
 `arango.document()` do not run in a tenant-bound session; an authorised admin
-bypass still runs them. An admin session, the only kind
+bypass still runs them. It refuses collection-level calls the same way:
+`COLLECTION_COUNT()`, which is also how the plan gives `LENGTH(collection)` /
+`COUNT(collection)` (`COLLECTION_COUNT_CALL`; count the rows of a `FOR` loop
+instead), `COLLECTIONS()` (`COLLECTION_LIST_CALL`) and `PREGEL_RESULT()`
+(`PREGEL_RESULT_CALL`). An admin session, the only kind
 that may run `cross_tenant` queries (MT-7), is granted at `/connect` to a user
 the server lists in `ARANGO_CYPHER_ADMIN_USERS` (empty by default); `isAdmin`
 in the request alone is refused with 403 `admin_not_allowed`.

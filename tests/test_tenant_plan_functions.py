@@ -36,7 +36,14 @@ def _calc(expression: dict[str, Any], nid: int = 2) -> dict[str, Any]:
 
 @pytest.mark.parametrize(
     ("name", "code"),
-    [("DOCUMENT", "DOCUMENT_CALL"), ("CALL", "DYNAMIC_FUNCTION_CALL"), ("APPLY", "DYNAMIC_FUNCTION_CALL")],
+    [
+        ("DOCUMENT", "DOCUMENT_CALL"),
+        ("COLLECTION_COUNT", "COLLECTION_COUNT_CALL"),
+        ("COLLECTIONS", "COLLECTION_LIST_CALL"),
+        ("PREGEL_RESULT", "PREGEL_RESULT_CALL"),
+        ("CALL", "DYNAMIC_FUNCTION_CALL"),
+        ("APPLY", "DYNAMIC_FUNCTION_CALL"),
+    ],
 )
 def test_a_refused_builtin_in_a_calculation_is_found(name: str, code: str) -> None:
     nodes = [
@@ -45,6 +52,19 @@ def test_a_refused_builtin_in_a_calculation_is_found(name: str, code: str) -> No
         {"type": "ReturnNode"},
     ]
     assert find_refused_call(nodes) == RefusedCall(code=code, name=name)
+
+
+def test_a_collection_length_is_found_as_the_plan_gives_it() -> None:
+    # RETURN LENGTH(Asset) / COUNT(@@c): EXPLAIN gives the call as
+    # COLLECTION_COUNT over a constant array holding the collection name.
+    expr = {
+        "type": "function call",
+        "name": "COLLECTION_COUNT",
+        "subNodes": [{"type": "array", "raw": ["Asset"]}],
+    }
+    assert find_refused_call(_calc(expr)) == RefusedCall(
+        code="COLLECTION_COUNT_CALL", name="COLLECTION_COUNT"
+    )
 
 
 def test_a_user_function_is_found() -> None:
@@ -89,6 +109,8 @@ def test_the_first_call_depth_first_is_reported() -> None:
     [
         _call("UPPER", _value("a")),
         _call("LENGTH", _value([1])),
+        _call("COUNT", {"type": "reference", "name": "rows"}),
+        _call("SCHEMA_GET", _value("Asset")),
         # Names that are not calls: an attribute, a value, a variable.
         {"type": "attribute access", "name": "DOCUMENT", "subNodes": [{"type": "reference", "name": "d"}]},
         _value("DOCUMENT"),

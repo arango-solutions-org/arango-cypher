@@ -1,16 +1,20 @@
 """AQL function calls Layer 5 refuses in a tenant-scoped session.
 
-Some AQL functions read a document by its id, so no tenant predicate can
-scope them, and the plan shows them only as a function call inside an
-expression, not as a collection access the walker checks:
+Some AQL functions read data by a document id, a collection name or a
+job id, so no tenant predicate can scope them, and the plan shows them
+only as a function call inside an expression, not as a collection access
+the walker checks:
 
 * ``DOCUMENT(id)`` / ``DOCUMENT(collection, key)`` returns any document
   whose id it is given.
+* ``COLLECTION_COUNT(name)`` counts every document in a collection. The
+  plan also gives ``LENGTH(collection)`` and ``COUNT(collection)`` (a bare
+  or ``@@`` collection argument) as this call, with no scan to scope.
+* ``COLLECTIONS()`` lists every collection in the database.
+* ``PREGEL_RESULT(job)`` returns a Pregel job's results.
 * ``CALL(name, ...)`` / ``APPLY(name, args)`` call a function chosen at
-  run time, ``DOCUMENT`` among them. The name may be a bind parameter,
-  and the plan-shape cache is keyed on the query text, so a harmless
-  name certified once would let a later ``DOCUMENT`` through; both are
-  refused whatever name they are given.
+  run time, any of the above among them. The name may be a bind
+  parameter, so both are refused whatever name they are given.
 * A user-defined function (``NS::NAME``) runs server-side JavaScript,
   which can read any document.
 
@@ -28,6 +32,9 @@ from typing import Any
 #: violation code each is refused with.
 REFUSED_FUNCTIONS: dict[str, str] = {
     "DOCUMENT": "DOCUMENT_CALL",
+    "COLLECTION_COUNT": "COLLECTION_COUNT_CALL",
+    "COLLECTIONS": "COLLECTION_LIST_CALL",
+    "PREGEL_RESULT": "PREGEL_RESULT_CALL",
     "CALL": "DYNAMIC_FUNCTION_CALL",
     "APPLY": "DYNAMIC_FUNCTION_CALL",
 }
@@ -41,7 +48,16 @@ _REASONS: dict[str, str] = {
         "(the translator emits it for startNode()/endNode(), multi-statement "
         "plans and arango.document())"
     ),
-    "DYNAMIC_FUNCTION_CALL": "calls a function chosen at run time, which may be DOCUMENT()",
+    "COLLECTION_COUNT_CALL": (
+        "counts every document in a collection, which no tenant predicate can scope "
+        "(the plan gives LENGTH(collection) and COUNT(collection) as this call; "
+        "count the rows of a FOR loop instead)"
+    ),
+    "COLLECTION_LIST_CALL": "lists every collection in the database",
+    "PREGEL_RESULT_CALL": "reads a Pregel job's results, which no tenant predicate can scope",
+    "DYNAMIC_FUNCTION_CALL": (
+        "calls a function chosen at run time, which may be one refused here, such as DOCUMENT()"
+    ),
     USER_FUNCTION_CODE: "runs a user-defined function, whose code can read any document",
 }
 
