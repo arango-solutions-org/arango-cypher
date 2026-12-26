@@ -5,7 +5,7 @@ cluster via the **Arango Container Manager** manual-packaging path: a single
 flat tarball onto a platform-provided Python base image. No OCI registry, no
 `docker build`.
 
-**Current:** 0.4.5-1 (tag v0.4.5) on `prod.demo.pilot.arango.ai`, database
+**Current:** 0.4.6-1 (tag v0.4.6) on `prod.demo.pilot.arango.ai`, database
 `IAM`, deployed and verified 2026-12-26.
 
 **First verified live on `prod.demo.pilot.arango.ai`**, 2026-09-28: package
