@@ -19,10 +19,14 @@ that isn't a length bound).
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
 from arango_cypher import service as svc
+from tests.helpers.db_identity import with_identity
 
 
 @pytest.fixture
@@ -121,6 +125,17 @@ class TestNL2CypherRequestLengths:
 # --------------------------------------------------------------------------- #
 
 
+@pytest.fixture
+def session_headers() -> Iterator[dict[str, str]]:
+    """A session with a known server and user: ``/corrections`` needs one
+    before it reads the body."""
+    token = "request-model-validators-token"
+    db = with_identity(SimpleNamespace(name="db"))
+    svc._sessions[token] = svc._Session(token=token, db=db, client=SimpleNamespace(close=lambda: None))
+    yield {"X-Arango-Session": token}
+    svc._sessions.pop(token, None)
+
+
 class TestCorrectionRequestLengths:
     def _payload(self, **overrides):
         body = {
@@ -132,18 +147,22 @@ class TestCorrectionRequestLengths:
         body.update(overrides)
         return body
 
-    def test_oversize_note_returns_422(self, client: TestClient) -> None:
+    def test_oversize_note_returns_422(self, client: TestClient, session_headers: dict[str, str]) -> None:
         resp = client.post(
             "/corrections",
             json=self._payload(note="n" * (svc._MAX_NOTE_LENGTH + 1)),
+            headers=session_headers,
         )
         assert resp.status_code == 422
         assert _has_too_long(resp.json()["detail"])
 
-    def test_oversize_corrected_aql_returns_422(self, client: TestClient) -> None:
+    def test_oversize_corrected_aql_returns_422(
+        self, client: TestClient, session_headers: dict[str, str]
+    ) -> None:
         resp = client.post(
             "/corrections",
             json=self._payload(corrected_aql="x" * (svc._MAX_AQL_LENGTH + 1)),
+            headers=session_headers,
         )
         assert resp.status_code == 422
         assert _has_too_long(resp.json()["detail"])

@@ -338,7 +338,8 @@ Endpoint families (all under `arango_cypher.service`):
   about normal operation (e.g. `ANALYZER_BASELINE_NO_LLM`: the schema was read
   without an LLM), which the Workbench keeps out of its warning banner.
 - **Mapping** — `/mapping/export-owl`, `/mapping/import-owl`, `/suggest-indexes`.
-- **Corrections (local learning)** — `POST|GET|DELETE /corrections` (Cypher→AQL),
+- **Corrections (local learning)** — `POST|GET|DELETE /corrections` (Cypher→AQL;
+  always needs a session, and sees only the caller's own corrections),
   `POST|GET|DELETE /nl-corrections` (NL→Cypher).
 - **Multi-tenant** — `GET /tenants[?collection=…]`; `tenant_context` field on the
   NL routes; `safe_execute`/EXPLAIN validation on every execute path.
@@ -1698,8 +1699,14 @@ The pipeline implements the SOTA Text2Cypher reference architecture
 ### 10.1 Local learning (feedback loops)
 
 Two independent correction stores. **Cypher→AQL** (`corrections.py`, SQLite, keyed
-by `(cypher, mapping_hash)`) is a deterministic override and a transpiler-bug
-discovery queue. **NL→Cypher** (`nl_corrections.py`) captures approved
+by `(owner, cypher, mapping_hash)`) is a deterministic override and a transpiler-bug
+discovery queue. A correction belongs to the user who saved it: its owner is the
+server, user and database of their session (`correction_owner`, the key the schema
+cache uses), every `/corrections` route needs a session (403
+`correction_owner_unknown` when its user cannot be told), and `/translate` /
+`/execute` apply only the caller's own corrections, so AQL one user saved never
+runs in another user's request. A store from before owners were recorded is
+dropped when it opens. **NL→Cypher** (`nl_corrections.py`) captures approved
 `(question, cypher)` pairs and re-enters them into the BM25 few-shot retriever on
 the very next request (appended after shipped corpora, so a user correction wins
 BM25 ties). All data stays local.
