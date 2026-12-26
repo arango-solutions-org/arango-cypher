@@ -1,4 +1,4 @@
-> **Superseded:** This document is **historical context** only. The authoritative **product requirements** live in **[`python_prd.md`](./python_prd.md)** (see §10 for the unified roadmap). The **detailed implementation plan** with work packages and dependencies lives in **[`implementation_plan.md`](./implementation_plan.md)**. Prefer editing those documents for planning changes.
+> **Superseded:** This document is **historical context** only. The authoritative **product requirements** live in **[`PRD.md`](./PRD.md)** (see §15 for the roadmap). The **detailed implementation plan** with work packages and dependencies lives in **[`implementation_plan.md`](./implementation_plan.md)**. Prefer editing those documents for planning changes.
 
 > **Historical (2026-04).** The analyzer repo referred to below as `arango-schema-mapper` is now `arango-schema-analyzer` (package `arangodb-schema-analyzer`); the supported version band lives in `pyproject.toml` (see `docs/PRD.md` §7.1). Mentions below are left as written. *(Banner added 2026-09-15.)*
 

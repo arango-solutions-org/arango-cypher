@@ -14,7 +14,7 @@ gaps, CI drift, and docs-to-code drift. One file per audit, dated.
 
 | Audit | Date | Findings | Status |
 |---|---|---|---|
-| [`2026-04-28-post-hardening-audit.md`](./2026-04-28-post-hardening-audit.md) | 2026-04-28 | 9 (0 H, 3 M, 6 L) | Open — PR #13 landed the doc; fixes are queued as separate PRs per the doc's next-actions list. |
+| [`2026-04-28-post-hardening-audit.md`](./2026-04-28-post-hardening-audit.md) | 2026-04-28 | 9 (0 H, 3 M, 6 L) | Closed — all nine findings resolved (audit-v2 batches 1–6, 2026-04-29 → 2026-05-04; #3 fixed in PR #12). |
 | Wave-6a audit (in-chat only, not persisted here) | ≈ 2026-04-23 | 10 TL;DR items | Closed — all ten items merged across PRs #7 / #8 / #9 / #10 / #11 / #12. See the `docs/python_prd.md` changelog entries from 2026-04-24 through 2026-04-28. |
 
 Historical audits that happened before this folder existed (the Wave-6a

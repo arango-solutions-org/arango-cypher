@@ -1,5 +1,15 @@
 # Implementation Plan — arango-cypher-py v0.2 → v0.4+
 
+> **Detailed record.** Current status is in [`PRD.md`](./PRD.md) §14. File paths
+> in the work-package bodies reflect the layout when each package was written
+> (the service is now the `arango_cypher/service/` package, and `arango_query_core`
+> is the separate arango-query-core package). Later work packages are tracked
+> elsewhere: WP-31 to WP-44 in [`ldbc_benchmark_plan.md`](./ldbc_benchmark_plan.md),
+> MT-0 to MT-8 in [`multitenant_prd.md`](./multitenant_prd.md). The TCK
+> conformance push reused the name "WP-6" for multi-statement plans
+> ([`cypher_tck_conformance_plan.md`](./cypher_tck_conformance_plan.md)); here
+> WP-6 is TCK Match coverage.
+
 Date: 2026-04-13
 Derived from: [`python_prd.md`](./python_prd.md) §10 (unified roadmap)
 Supersedes: [`requirements_plan.md`](./requirements_plan.md) (historical context only)
@@ -1030,7 +1040,7 @@ Update this table as work packages are completed:
 | WP-16 | Datasets expansion | v0.3 | **Done** | 2026-04-13 |
 | WP-17 | NL-to-Cypher pipeline | v0.3 | **Done** | 2026-04-13 |
 | WP-18 | Index-aware transpilation | v0.3 | **Done** | 2026-04-13 |
-| WP-19 | Arango Platform deployment enablement | v0.4 | **In progress** (2/3 acceptance criteria met) | WP body above. Runbook landed 2026-04-27; packaging smoke test landed 2026-04-28 (`tests/integration/test_packaging_smoke.py`; pin-guard runs every `pytest`, end-to-end behind `RUN_PACKAGING=1`, 25 s locally). Remaining: end-to-end staging deploy to close acceptance criterion #1 (human-in-the-loop). |
+| WP-19 | Arango Platform deployment enablement | v0.4 | **Done** (first live deploy on prod.demo 2026-09-28, see `byoc-deployment.md`) | WP body above. Runbook landed 2026-04-27; packaging smoke test landed 2026-04-28 (`tests/integration/test_packaging_smoke.py`; pin-guard runs every `pytest`, end-to-end behind `RUN_PACKAGING=1`, 25 s locally). Remaining: end-to-end staging deploy to close acceptance criterion #1 (human-in-the-loop). |
 | WP-20 | Filter pushdown into traversals | v0.4 | **Done** | 2026-04-15 (WS-F/G sprint — PRUNE for variable-length, conservative rules). |
 | WP-26 | Translation caching (LRU, 256 entries) | v0.4 | **Done** | 2026-04-13. Originally tracked as WP-19; renumbered 2026-04-17 when WP-19 was reassigned to Arango Platform deployment enablement (PRD §15). |
 | WP-21 | List + pattern comprehensions | v0.4 | **Done** | 2026-04-13 |

@@ -1,4 +1,10 @@
 # Arango Cypher (Python) — PRD + Implementation Plan
+
+> **Detailed record; not the current status.** [`PRD.md`](./PRD.md) is the
+> source of truth (current state in §14, roadmap in §15). Some feature sections
+> here are still edited alongside it, but the changelog stops at 2026-06-23
+> (later history is in git tags and release notes) and the status tables below
+> are as of mid-2026.
 Date: 2026-02-17  
 Last updated: 2026-05-11  
 Workspace: `arango-cypher-py`  
@@ -77,7 +83,7 @@ Key decisions:
 
 ### Implementation status overview
 
-Single source of truth for what is built, partial, or planned. Updated 2026-04-17 (Neo4j cross-validation).
+As of 2026-04-17 (Neo4j cross-validation); superseded by [`PRD.md`](./PRD.md) §14.
 
 | Capability | Status | Details |
 |------------|--------|---------|
@@ -2110,8 +2116,8 @@ These are **data-leak-class defects**, not translation-quality nits. The existin
 | 0 | Storage | Disjoint SmartGraphs (per-tenant shard key) + satellite collections (tenant-independent reference data) | **Partially adopted** (2026-04-23, PR #6) — mapper exposes `physicalLayout` (`smartgraph` / `satellite` / `regular` / `system`), `physicalMapping.shardFamilies`, and `metadata.multitenancy.{style, tenantKey[], physicalEnforcement}`. Downstream consumers: `tenant_guardrail.multitenancy_physical_enforcement()` labels violations as data-leak vs. translation-quality; `nl2cypher/tenant_scope.py` reads `tenantScope.role` / `tenantScope.tenantField` for denorm-filter scope satisfaction. Still missing from the storage side: disjoint-SmartGraph fixtures in integration tests (MT-0) and the per-tenant EXPLAIN-plan validator (MT-5). |
 | 1 | Session | Server-bound `@tenantId`, injected from authenticated session; never trusted from the request body | **Done** (Wave 7, 2026-05-11) — `_Session` carries `tenant_id`/`tenant_key`/`is_admin`; `/connect` validates the bound tenant against the `Tenant` collection; `/nl2cypher` + `/nl2aql` honor session tenant in tenant-user mode (workbench mode preserves body tenant for backward compat). |
 | 2 | LLM | Manifest-aware prompt + few-shot + regex postcheck + retry | **Done** (Wave 4r, 2026-04-20) |
-| 3 | Cypher AST | Algorithmic tenant-predicate injection on the parsed Cypher, before transpilation | Not implemented |
-| 4 | AQL AST | Tenant-predicate injection on the transpiled AQL; covers the NL→AQL direct path and `/execute-aql` | Not implemented |
+| 3 | Cypher AST | Algorithmic tenant-predicate injection on the parsed Cypher, before transpilation | **Done** (MT-3, see `multitenant_prd.md` §11) |
+| 4 | AQL AST | Tenant-predicate injection on the transpiled AQL; covers the NL→AQL direct path and `/execute-aql` | **Done** (MT-4, see `multitenant_prd.md` §11) |
 | 5 | Pre-execute | EXPLAIN-plan validator that refuses any plan scanning a tenant-scoped collection without a bind-var tenant predicate | **Done** (Wave 7, 2026-05-11) — `arango_cypher/tenant_plan_validator.py` walks EXPLAIN nodes (EnumerateCollection / Index / Traversal / Subquery), rejects unconstrained scans + literal tenant predicates, recurses into subqueries with fresh walker state, and logs every pass (`TENANT_SCOPE_OK`) and refusal (`TENANT_SCOPE_VIOLATION`) with AQL+plan digests for audit. |
 | 6 | Execute | `db.aql.execute(query, bind_vars={**client, "tenantId": session.tenant_id})` (session value wins) | **Done** (Wave 7, 2026-05-11) — `safe_execute` in `arango_query_core/exec.py` overrides client `@tenantId`/`@tenantKey` with session values, calls Layer 5 validator, then executes; service adapter `arango_cypher/service/safe_exec.py` is wired into `/execute`, `/execute-aql`, `/aql-profile` and surfaces `TenantScopeViolation` as HTTP 403 with violation code + AQL/plan digest. |
 

@@ -1,5 +1,10 @@
 # arango-cypher UI Redesign — Addendum to the Query Workbench Shell
 
+> **Status:** the chat-first shell this addendum plans shipped in v0.2.0
+> (c2fe603); `SettingsMenu`, `ChatComposer`, `QueryInspector` and
+> `ui/src/utils/pipeline.ts` are in `ui/src`. Current scope is in
+> [`PRD.md`](./PRD.md) §6.4. The phase plan below is the plan as written.
+
 This is the repo-specific companion to `docs/query_workbench_shell_spec.md`. It
 maps the generic shell onto the concrete components, state, and handlers in
 `ui/src` and gives a file-level plan for each phase.
@@ -81,7 +86,7 @@ maps the generic shell onto the concrete components, state, and handlers in
 
 ## Risks / watch-items specific to this repo
 
-- `App.tsx` is ~1850 lines and near the 1500-line modularity cap. Each new
+- `App.tsx` is ~1950 lines (2026-12), over the 1500-line modularity cap. Each new
   surface (`SettingsMenu`, `ChatComposer`, `QueryInspector`) should be its own
   component to *reduce* `App.tsx`, not grow it.
 - `handleExecute` already handles both Cypher-and-AQL and AQL-only paths; the

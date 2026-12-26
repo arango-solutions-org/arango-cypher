@@ -1,5 +1,9 @@
 # Implementation Handoff
 
+> **Archived (2026-06).** A session handoff from 2026-06-23; its process ids,
+> branch and "remaining work" are out of date. For current status use
+> [`PRD.md`](./PRD.md) §14 and §15.
+
 **Branch:** `docs/wave8-phase2-closeout` (pushed to both remotes)
 **Date:** 2026-06-23
 **Purpose:** Context handoff for the next agent. Canonical roadmap lives in

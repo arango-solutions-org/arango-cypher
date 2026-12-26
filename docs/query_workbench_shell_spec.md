@@ -1,6 +1,6 @@
 # Query Workbench Shell — UI Specification
 
-**Status:** Proposed
+**Status:** Implemented in arango-cypher-py (chat-first workbench, c2fe603, first released in v0.2.0); current scope in [`PRD.md`](./PRD.md) §6.4
 **Audience:** `arango-cypher-py` and `arango-sparql-py` (and any future NL→query
 workbench that targets ArangoDB).
 **Goal:** A shared, language-agnostic UI shell that hides the "gory details" of

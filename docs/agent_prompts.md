@@ -1,5 +1,9 @@
 # Multi-Sub-Agent Implementation Prompts — arango-cypher-py v0.2
 
+> **Historical.** The prompts used to implement Waves 1–6 (v0.2 to v0.4). Those waves have
+> shipped; the status columns and file paths below are as they were when the
+> prompts were written. Current status: [`PRD.md`](./PRD.md) §14.
+
 Date: 2026-04-11
 Derived from: [`implementation_plan.md`](./implementation_plan.md), [`python_prd.md`](./python_prd.md)
 
