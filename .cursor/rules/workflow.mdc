@@ -5,7 +5,7 @@ alwaysApply: true
 # Project workflow rules
 
 ## PRD drift detection
-- This project uses a formal PRD at `PRD.md`.
+- This project uses a formal PRD at `docs/PRD.md`.
 - When you modify an implementation file, remind the user to run `/prd-sync` at session end.
 - When the PRD file itself is modified, requirements may have changed — recommend `/prd-sync`.
 - Never claim a requirement is implemented without a `file:line` reference.
