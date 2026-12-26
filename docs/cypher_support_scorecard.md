@@ -1,8 +1,14 @@
 # Cypher Support Scorecard
 
-> **Superseded figures (2026-10-31).** The execution figures below predate the TCK push. Current conformance on a live ArangoDB is **3,808 / 3,861 (98.6%)** in harness mode and **3,713 (96.2%)** with `translate()`'s default options, from the ratcheted `tests/tck/execution_ledger.tsv`; see `docs/cypher_tck_conformance_plan.md`.
+> **Historical snapshot (2026-09-09); the figures below are superseded.** Current
+> conformance on a live ArangoDB is **3,812 / 3,861 (98.7%)** in harness mode
+> (`tests/tck/execution_ledger.tsv`, 2026-11-23); with `translate()`'s default
+> options it was 3,713 (96.2%) when last measured on 2026-10-31. What is left, by
+> category, is in [`cypher_tck_conformance_plan.md`](./cypher_tck_conformance_plan.md);
+> per-feature status is in [`cypher_capability_matrix.md`](./cypher_capability_matrix.md).
+> Keep this file for the history of the measurement, not for current numbers.
 
-**Authoritative measurement:** `tests/tck/COVERAGE_REPORT.md` (generated)
+**Authoritative measurement:** `tests/tck/execution_ledger.tsv` (live, per scenario)
 **Compatibility contract:** `docs/cypher_capability_matrix.md`
 **Machine-readable declaration:** `arango_cypher/profile.py`
 
