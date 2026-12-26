@@ -1253,6 +1253,61 @@ class TestAlreadyScopedAsLayer5ReadsIt:
         out, _, _ = _inject(aql=aql, plan=plan)
         assert out.count("e.TENANT_HEX_ID == @tenantId") == 2
 
+    def test_a_tenant_test_that_no_filter_reads_gets_the_filter(self) -> None:
+        # Before: any calculation with the tenant test counted, so
+        # ``LET m = <test> FILTER NOT m`` was taken as scoped and Layer 4
+        # injected nothing.
+        aql = "FOR e IN Employee LET m = e.TENANT_HEX_ID == @tenantId FILTER NOT m SORT m RETURN e"
+        calc = {
+            "type": "CalculationNode",
+            "id": 3,
+            "outVariable": {"name": "m", "id": 203},
+            "expression": _eq("e", "TENANT_HEX_ID", _TENANT_PARAM),
+        }
+        negated = {
+            "type": "CalculationNode",
+            "id": 4,
+            "outVariable": {"name": "_calc4", "id": 204},
+            "expression": {"type": "unary not", "subNodes": [{"type": "reference", "name": "m"}]},
+        }
+        plan = _wrap_plan(
+            [
+                _singleton_node(),
+                _enum_node(nid=2, collection="Employee", outvar="e"),
+                calc,
+                negated,
+                _filter_node(nid=5, calc_id=4),
+                {"type": "SortNode", "id": 6},
+                _return_node(nid=7),
+            ]
+        )
+        out, _, changes = _inject(aql=aql, plan=plan)
+        assert out.startswith("FOR e IN Employee\n  FILTER e.TENANT_HEX_ID == @tenantId LET m")
+        assert len(changes) == 1
+
+    def test_a_tenant_filter_behind_a_limit_gets_the_filter(self) -> None:
+        aql = "FOR e IN Employee SORT e.name LIMIT 1 FILTER e.TENANT_HEX_ID == @tenantId RETURN e"
+        calc = {
+            "type": "CalculationNode",
+            "id": 5,
+            "outVariable": {"name": "_calc5", "id": 205},
+            "expression": _eq("e", "TENANT_HEX_ID", _TENANT_PARAM),
+        }
+        plan = _wrap_plan(
+            [
+                _singleton_node(),
+                _enum_node(nid=2, collection="Employee", outvar="e"),
+                {"type": "SortNode", "id": 3},
+                {"type": "LimitNode", "id": 4},
+                calc,
+                _filter_node(nid=6, calc_id=5),
+                _return_node(nid=7),
+            ]
+        )
+        out, _, changes = _inject(aql=aql, plan=plan)
+        assert out.startswith("FOR e IN Employee\n  FILTER e.TENANT_HEX_ID == @tenantId SORT")
+        assert len(changes) == 1
+
 
 # ---------------------------------------------------------------------------
 # 11. Edge cases / failure modes

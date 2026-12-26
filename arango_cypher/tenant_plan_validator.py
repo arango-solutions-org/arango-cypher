@@ -420,12 +420,14 @@ class _PlanWalker:
     # matchers then accept only ``parameter``-typed ``@tenantId`` nodes.
     tenant_sentinel: str | None = None
 
+    _nodes: list[Any] = field(default_factory=list)
     _nodes_by_id: dict[Any, dict[str, Any]] = field(default_factory=dict)
     _calc_by_outvar: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         nodes = self.plan.get("nodes") or []
         if isinstance(nodes, list):
+            self._nodes = nodes
             for n in nodes:
                 if not isinstance(n, dict):
                     continue
@@ -733,7 +735,7 @@ class _PlanWalker:
             vertex_var=vertex_var,
             tenant_field=field_name,
             sentinel=self.tenant_sentinel,
-            filter_exprs=[_expr(calc) for calc in self._calc_by_outvar.values()],
+            filter_exprs=guarding_filter_exprs(self._nodes, node),
         )
 
     # ---- Predicate detection ---------------------------------------------
@@ -744,8 +746,9 @@ class _PlanWalker:
         tenant field.
 
         Inspects both the inline ``EnumerateCollectionNode.filter`` (the
-        fused shape real ArangoDB emits) and every standalone
-        CalculationNode, descending only through ``AND`` conjunctions.
+        fused shape real ArangoDB emits) and each calculation a FILTER
+        tests directly after the node (:func:`guarding_filter_exprs`),
+        descending only through ``AND`` conjunctions.
         A conjunct is accepted when the tenant field is compared ``==``
         to either the ``@tenantId`` *parameter* or a *value* literal
         equal to the per-call ``tenant_sentinel``.
@@ -756,7 +759,10 @@ class _PlanWalker:
         tenant_field = self._tenant_field_for(collection)
         if not tenant_field:
             return False
-        for expr in self._tenant_field_exprs(enum_node, outvar):
+        inline = enum_node.get("filter")
+        exprs = [inline] if isinstance(inline, dict) else []
+        exprs += guarding_filter_exprs(self._nodes, enum_node)
+        for expr in exprs:
             if expr_scopes_tenant(expr, var_name=outvar, attr=tenant_field, sentinel=self.tenant_sentinel):
                 return True
         return False
@@ -790,9 +796,11 @@ class _PlanWalker:
         return None
 
     def _tenant_field_exprs(self, enum_node: dict[str, Any], outvar: str) -> list[dict[str, Any]]:
-        """Candidate expressions that may carry the tenant predicate for
+        """Expressions that may carry a smuggled tenant literal for
         *enum_node*: the inline fused ``filter`` plus every standalone
-        CalculationNode's expression.
+        CalculationNode's expression. Read only to choose the refusal code,
+        so it is broad; what scopes a scan is narrower
+        (:meth:`_has_tenant_predicate`).
         """
         exprs: list[dict[str, Any]] = []
         inline = enum_node.get("filter")
@@ -808,7 +816,7 @@ class _PlanWalker:
         outvar = _outvar_name(enum_node)
         if not outvar:
             return False
-        for calc in self._calc_by_outvar.values():
+        for calc in _guarding_calcs(self._nodes, enum_node):
             if _calc_matches_key_eq_bindvar(calc, outvar, "tenantKey"):
                 return True
             if _calc_matches_tenant_eq_bindvar(calc, outvar, "_key"):
@@ -987,6 +995,52 @@ def expr_scopes_tenant(
             ):
                 return True
     return False
+
+
+# Plan nodes that may sit between a collection access and the FILTER that
+# scopes it: none reorders or consumes rows. A NoResultsNode drops them all;
+# the optimizer puts one after a scan whose filters contradict each other
+# (the tenant's FILTER and another tenant's literal).
+_FILTER_RUN_NODE_TYPES = frozenset({"CalculationNode", "FilterNode", "NoResultsNode"})
+
+
+def guarding_filter_exprs(nodes: list[Any], node: dict[str, Any]) -> list[dict[str, Any]]:
+    """The expressions that filter *node*'s rows before anything else reads
+    them: each CalculationNode whose result a FilterNode tests, in the run
+    of calculations and filters directly after *node* in *nodes* (plan
+    order).
+
+    A calculation the plan only computes (``LET m = d.t == @t`` used by a
+    SORT, or negated by ``FILTER NOT m``) does not scope the rows. Nor does
+    a FILTER behind a SORT, LIMIT, COLLECT, subquery or another loop: those
+    have already read every tenant's rows by then (a LIMIT picks which
+    rows survive). The filter the optimizer fused into the node itself is
+    read by the caller.
+    """
+    return [e for e in (_expr(calc) for calc in _guarding_calcs(nodes, node)) if e]
+
+
+def _guarding_calcs(nodes: list[Any], node: dict[str, Any]) -> list[dict[str, Any]]:
+    """The CalculationNodes behind :func:`guarding_filter_exprs`."""
+    start = next((i for i, n in enumerate(nodes) if n is node), None)
+    if start is None:
+        return []
+    calcs: dict[str, dict[str, Any]] = {}
+    tested: list[dict[str, Any]] = []
+    for n in nodes[start + 1 :]:
+        if not isinstance(n, dict) or n.get("type") not in _FILTER_RUN_NODE_TYPES:
+            break
+        if n.get("type") == "CalculationNode":
+            name = _outvar_name(n)
+            if name:
+                calcs[name] = n
+            continue
+        in_var = n.get("inVariable")
+        in_name = in_var.get("name") if isinstance(in_var, dict) else None
+        calc = calcs.get(in_name) if isinstance(in_name, str) else None
+        if calc is not None:
+            tested.append(calc)
+    return tested
 
 
 def _expr_mismatching_tenant_literal(
