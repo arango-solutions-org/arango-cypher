@@ -101,8 +101,20 @@ jobs:
       ARANGO_PASS: openSesame
       ARANGO_DB: _system
       RUN_INTEGRATION: "1"
+      # Set, so the vector questions fail rather than skip without it.
+      ARANGO_VECTOR_URL: http://localhost:28532
     steps:
       - uses: actions/checkout@v4
+      # Vector indexes need a server option, and ``services:`` cannot pass one.
+      - name: Start ArangoDB with vector indexes
+        run: |
+          docker compose --profile vector up -d arangodb-vector
+          for _ in $(seq 60); do
+            curl -sf -u "$ARANGO_USER:$ARANGO_PASS" "$ARANGO_VECTOR_URL/_api/version" && exit 0
+            sleep 1
+          done
+          docker compose --profile vector logs arangodb-vector
+          exit 1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
