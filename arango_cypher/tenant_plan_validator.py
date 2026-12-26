@@ -93,6 +93,7 @@ from .tenant_plan_collections import (
     traversal_tenant_fields,
 )
 from .tenant_plan_functions import find_refused_call
+from .tenant_plan_nodes import find_unchecked_node, join_members
 
 logger = logging.getLogger(__name__)
 
@@ -330,6 +331,12 @@ def validate_plan(
             violation = TenantScopeViolation(code=refused.code, message=refused.message, **digests)
             _log_violation(violation, session=session)
             raise violation
+        # Writes, path searches, views: nodes the walk below does not check.
+        unchecked = find_unchecked_node(nodes)
+        if unchecked is not None:
+            violation = TenantScopeViolation(code=unchecked.code, message=unchecked.message, **digests)
+            _log_violation(violation, session=session)
+            raise violation
 
     _enforce_tenant_bindvars(
         touches_tenant_data=touches_tenant_data,
@@ -490,6 +497,10 @@ class _PlanWalker:
                 for coll in self._reachable_vertex_collections(node):
                     if self._is_tenant_touching_collection(coll):
                         return True
+            elif t == "JoinNode":
+                for member in join_members(node) or []:
+                    if self._is_tenant_touching_collection(member["collection"]):
+                        return True
             elif t == "SubqueryNode":
                 sub_nodes = ((node.get("subquery") or {}).get("nodes")) or []
                 if isinstance(sub_nodes, list) and self.classify_touches_tenant_data(sub_nodes):
@@ -524,6 +535,12 @@ class _PlanWalker:
             self._check_index(node, digests=digests, session=session)
         elif t == "TraversalNode":
             self._check_traversal(node, digests=digests, session=session)
+        elif t == "JoinNode":
+            # 3.12 merges index lookups into one node: each is checked as the
+            # IndexNode it replaces, with the FILTERs after the join.
+            # validate_plan has already refused a join it cannot read.
+            for member in join_members(node) or []:
+                self._check_index(member, digests=digests, session=session, anchor=node)
         elif t == "SubqueryNode":
             sub_plan = node.get("subquery") or {}
             sub_nodes = sub_plan.get("nodes") if isinstance(sub_plan, dict) else []
@@ -541,9 +558,9 @@ class _PlanWalker:
                     tenant_sentinel=self.tenant_sentinel,
                 )
                 inner.walk(sub_nodes, digests=digests, session=session)
-        # CalculationNode / FilterNode / ReturnNode / LimitNode / SortNode /
-        # CollectNode / SingletonNode / GatherNode / RemoteNode / ScatterNode
-        # / DistributeNode: not collection accesses; pass through.
+        # Every other node passes here: in a schema with tenant data
+        # validate_plan has already refused any that is not a pass-through
+        # (tenant_plan_nodes.find_unchecked_node).
 
     def _check_enumerate(
         self,
@@ -616,7 +633,10 @@ class _PlanWalker:
         *,
         digests: dict[str, str],
         session: Any,
+        anchor: dict[str, Any] | None = None,
     ) -> None:
+        """*anchor* is the plan node the FILTERs follow, when *node* is a
+        member of a ``JoinNode`` rather than in the plan itself."""
         coll = node.get("collection")
         if not isinstance(coll, str):
             return
@@ -655,7 +675,7 @@ class _PlanWalker:
         # scan.
         if not (
             index_covers_tenant(node, tenant_field, sentinel=self.tenant_sentinel)
-            or self._has_tenant_predicate(node, coll)
+            or self._has_tenant_predicate(node, coll, anchor=anchor)
         ):
             violation = TenantScopeViolation(
                 code="INDEX_MISSING_TENANT_PREDICATE",
@@ -740,7 +760,9 @@ class _PlanWalker:
 
     # ---- Predicate detection ---------------------------------------------
 
-    def _has_tenant_predicate(self, enum_node: dict[str, Any], collection: str) -> bool:
+    def _has_tenant_predicate(
+        self, enum_node: dict[str, Any], collection: str, *, anchor: dict[str, Any] | None = None
+    ) -> bool:
         """Whether the plan constrains the EnumerateCollectionNode's
         output variable to the session tenant on the collection's
         tenant field.
@@ -761,7 +783,7 @@ class _PlanWalker:
             return False
         inline = enum_node.get("filter")
         exprs = [inline] if isinstance(inline, dict) else []
-        exprs += guarding_filter_exprs(self._nodes, enum_node)
+        exprs += guarding_filter_exprs(self._nodes, anchor if anchor is not None else enum_node)
         for expr in exprs:
             if expr_scopes_tenant(expr, var_name=outvar, attr=tenant_field, sentinel=self.tenant_sentinel):
                 return True
