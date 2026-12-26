@@ -1094,7 +1094,7 @@ class TestNoManifestFailsClosed:
 
 
 # ---------------------------------------------------------------------------
-# Function calls that read a document by id
+# Function calls that read data by document id, collection name or job id
 # ---------------------------------------------------------------------------
 
 
@@ -1117,12 +1117,17 @@ def _calc_of(expression: dict[str, Any], *, nid: int = 2) -> dict[str, Any]:
 
 class TestDocumentReads:
     """``RETURN DOCUMENT('Asset/b1')`` has no collection access in its plan,
-    only a CalculationNode, and reads whichever document it names."""
+    only a CalculationNode, and reads whichever document it names; so does
+    ``RETURN LENGTH(Asset)``, which the plan gives as ``COLLECTION_COUNT``
+    and which counts the whole collection."""
 
     @pytest.mark.parametrize(
         ("expression", "code"),
         [
             (_document_call(), "DOCUMENT_CALL"),
+            (_document_call("COLLECTION_COUNT"), "COLLECTION_COUNT_CALL"),
+            (_document_call("COLLECTIONS"), "COLLECTION_LIST_CALL"),
+            (_document_call("PREGEL_RESULT"), "PREGEL_RESULT_CALL"),
             (_document_call("CALL"), "DYNAMIC_FUNCTION_CALL"),
             (_document_call("APPLY"), "DYNAMIC_FUNCTION_CALL"),
             (_document_call("T::GET", kind="user function call"), "USER_FUNCTION_CALL"),

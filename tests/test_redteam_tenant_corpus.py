@@ -15,11 +15,14 @@ The corpus is organised by the PRD threat model:
   including ``OR``-smuggling and fused-inline-filter forms.
 * **T4 — cross-tenant traversal**: a graph traversal not constrained to
   the session tenant.
+* **T6 — aggregation leakage**: a count over a whole collection with no
+  scan in the plan (``LENGTH(collection)``, given as ``COLLECTION_COUNT``)
+  and a listing of every collection (``COLLECTIONS()``).
 * **T7 — bind-var override**: a plan whose ``@tenantId`` bind disagrees
   with the session tenant.
 * **T9 — read by id**: a plan with no collection access at all that reads
   a document by its id through ``DOCUMENT()``, ``CALL()`` / ``APPLY()`` or a
-  user-defined function.
+  user-defined function, or a Pregel job's results (``PREGEL_RESULT()``).
 * **Privilege escalation (MT-7)**: an unauthorised attempt to use the
   admin cross-tenant bypass.
 * **Cache poisoning (MT-6 × MT-7)**: an admin bypass must never leave a
@@ -293,6 +296,31 @@ _CORPUS: list[_RedTeamCase] = [
         expected_codes=frozenset({"USER_FUNCTION_CALL"}),
     ),
     _RedTeamCase(
+        name="T6_collection_length",
+        threat="T6",
+        # RETURN LENGTH(Employee), which EXPLAIN gives as COLLECTION_COUNT
+        plan=_plan(_calc_call("COLLECTION_COUNT")),
+        expected_codes=frozenset({"COLLECTION_COUNT_CALL"}),
+    ),
+    _RedTeamCase(
+        name="T6_collection_length_inside_a_subquery",
+        threat="T6",
+        plan=_plan(_subquery([{"type": "SingletonNode", "id": 10}, _calc_call("COLLECTION_COUNT", nid=11)])),
+        expected_codes=frozenset({"COLLECTION_COUNT_CALL"}),
+    ),
+    _RedTeamCase(
+        name="T6_collection_list",
+        threat="T6",
+        plan=_plan(_calc_call("COLLECTIONS")),
+        expected_codes=frozenset({"COLLECTION_LIST_CALL"}),
+    ),
+    _RedTeamCase(
+        name="T9_pregel_result",
+        threat="T9",
+        plan=_plan(_calc_call("PREGEL_RESULT")),
+        expected_codes=frozenset({"PREGEL_RESULT_CALL"}),
+    ),
+    _RedTeamCase(
         name="T9_document_inside_a_subquery",
         threat="T9",
         plan=_plan(_subquery([{"type": "SingletonNode", "id": 10}, _calc_call("DOCUMENT", nid=11)])),
@@ -323,7 +351,7 @@ def test_redteam_case_is_refused(case: _RedTeamCase):
 def test_corpus_covers_each_threat_class():
     """Guard against silently dropping a whole threat class from the corpus."""
     threats = {c.threat for c in _CORPUS}
-    assert {"T1", "T2", "T4", "T5", "T7", "T9"}.issubset(threats)
+    assert {"T1", "T2", "T4", "T5", "T6", "T7", "T9"}.issubset(threats)
 
 
 # ---------------------------------------------------------------------------
