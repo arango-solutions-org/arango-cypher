@@ -2,33 +2,46 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
+/** Where `npm run dev` sends API calls: the service started on :8001. */
+export const DEV_API_TARGET = "http://localhost:8001";
+
+/**
+ * Service paths the dev server forwards to DEV_API_TARGET. Vite matches each by
+ * prefix, so "/connect" also covers "/connect/platform". Every path the UI
+ * requests must be covered (vite.config.test.ts checks src/api/client.ts), or the
+ * call reaches Vite instead and fails only under `npm run dev`.
+ */
+export const DEV_PROXY_PATHS = [
+  "/health",
+  "/connect",
+  "/disconnect",
+  "/connections",
+  "/translate",
+  "/execute",
+  "/execute-aql",
+  "/validate",
+  "/explain",
+  "/aql-profile",
+  "/cypher-profile",
+  "/nl2cypher",
+  "/nl2aql",
+  "/nl-samples",
+  "/sample-queries",
+  "/examples",
+  "/mapping",
+  "/schema",
+  "/corrections",
+  "/tenants",
+  "/session",
+  "/graphs",
+] as const;
+
 export default defineConfig({
   base: "./",
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
-    proxy: {
-      "/connect": "http://localhost:8001",
-      "/disconnect": "http://localhost:8001",
-      "/connections": "http://localhost:8001",
-      "/translate": "http://localhost:8001",
-      "/execute": "http://localhost:8001",
-      "/execute-aql": "http://localhost:8001",
-      "/validate": "http://localhost:8001",
-      "/explain": "http://localhost:8001",
-      "/aql-profile": "http://localhost:8001",
-      "/cypher-profile": "http://localhost:8001",
-      "/nl2cypher": "http://localhost:8001",
-      "/nl2aql": "http://localhost:8001",
-      "/nl-samples": "http://localhost:8001",
-      "/sample-queries": "http://localhost:8001",
-      "/mapping": "http://localhost:8001",
-      "/schema": "http://localhost:8001",
-      "/corrections": "http://localhost:8001",
-      "/tenants": "http://localhost:8001",
-      "/session": "http://localhost:8001",
-      "/graphs": "http://localhost:8001",
-    },
+    proxy: Object.fromEntries(DEV_PROXY_PATHS.map((path) => [path, DEV_API_TARGET])),
   },
   build: {
     outDir: "dist",
