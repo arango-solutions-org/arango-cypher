@@ -1,6 +1,6 @@
 # LDBC SNB Benchmark — Research & Implementation Plan
 
-**Status:** Phases 0 and 1 complete (M2 and M3 achieved 2026-10-29); Phase 2 (performance) in progress
+**Status:** Phases 0 and 1 complete (M2 and M3 achieved 2026-10-29); Phase 2 (performance) in progress. SF0.1 generated with Datagen (#81, decision 12). Open: SF1 data and the benchmark-VM runs (PRD LDBC-8), the optimisation loop (WP-44), then the hybrid layout.
 **Date:** 2026-10-23
 **Implements:** [`PRD.md`](./PRD.md) §12.1 (LDBC SNB benchmark)
 **Work packages:** WP-31 … WP-44 (continues the numbering in [`implementation_plan.md`](./implementation_plan.md))
@@ -430,7 +430,7 @@ tests/ldbc/
   datasets.py              # fetch or generate + content-digest verification + cache
   datagen.py               # LDBC Datagen in Docker, pinned commit (SF0.1; decision 12)
   loader.py                # LDBC CSV → Arango PG | LPG (the Neo4j loader is WP-33)
-  params.py                # deterministic picker for SF ≤ 0.1: python -m tests.ldbc.params --scale sf0.1
+  params.py                # deterministic picker for SF ≤ 0.1: python -m tests.ldbc.params --scale sf0.1 --write
   params/
     sf0.003.yml, sf0.1.yml # committed bindings (several per op)
   expected/sf0.003/<layout-independent>/<op>/<binding>.json   # Neo4j snapshots
@@ -438,7 +438,7 @@ tests/ldbc/
   translation_ledger.tsv   # op × layout: translatable | fails_closed | syntax_error | out_of_subset
   execution_ledger.tsv     # WP-33: op × layout: executes | matches_oracle | translates_wrong …
   test_ldbc_*_unit.py      # default suite, no DB (loader, ratchet, …)
-  bench.py                 # perf runner CLI: python -m tests.ldbc.bench --sf 0.1 --layout pg,lpg
+  bench.py                 # perf runner CLI: python -m tests.ldbc.bench --scale sf0.1 --layouts pg lpg --out <results.json>
   report.py                # results JSON → docs/ldbc_results.md (with disclaimer)
 tests/integration/        # DB-backed suites live here, so they inherit the
   test_ldbc_load.py        #   local-database guard in tests/integration/conftest.py
@@ -1064,7 +1064,7 @@ Decided by the maintainer on 2026-10-26:
      ArangoDB 3.12.
    - CI's correctness tiers stay on 3.11.
    - This machine's 8 GB, shared Docker VM is too small for SF1.
-5. **Publication:**
+5. **Publication:** (CI artifacts superseded by decision 11: numbers stay on the VM)
    - Benchmark numbers stay internal, as CI artifacts.
    - Only the method is published, until product signs off.
    - `docs/ldbc_results.md` is not committed until then.

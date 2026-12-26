@@ -1,5 +1,11 @@
 # Polyglot strategy: shared `arango-query-core` + language front-ends
 
+**Status:** Implemented (Option A). `arango-query-core` is published on PyPI and
+this project depends on it (`>=0.3.0,<0.4.0` in `pyproject.toml`). The API
+sketches below are the original proposal; the shipped surface is the package's
+own. Mapping acquisition (`acquire_mapping_bundle`) stayed in this repo, in
+`arango_cypher/schema_acquire.py`.
+
 This document proposes a shared Python core library, **`arango-query-core`**, that can be used by:
 - `arango-cypher-py` (Cypher → AQL)
 - `arango-sparql-py` (SPARQL → AQL)
