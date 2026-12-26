@@ -1789,6 +1789,13 @@ bypass + audit log, MT-8 security review) live in
   [`tests/integration/test_schema_acquisition.py`](../tests/integration/test_schema_acquisition.py),
   whose first run exposed a fingerprint defect that had been latent behind
   stubbed unit tests.
+- **Search questions** — text, geospatial and vector search are tested by
+  questions in Cypher over one data set, in both layouts, on a live ArangoDB
+  ([`tests/fixtures/field_service/`](../tests/fixtures/field_service/README.md)).
+  `arango-sparql-py` answers the same questions over the same data. A question
+  the translator cannot answer yet is a strict expected failure naming the work
+  package it waits for, so progress cannot go unrecorded. Vector search needs
+  ArangoDB 3.12 started with `--vector-index`, which CI runs beside 3.11.
 - **Neo4j cross-validation** — every corpus query runs against Neo4j (the
   reference Cypher engine) *and* the translated AQL; result sets are diffed
   row-by-row (`assert_result_equivalent`). Two suites pass end-to-end: Movies
@@ -1829,7 +1836,7 @@ bypass + audit log, MT-8 security review) live in
 - **NL eval gate** — opt-in (`RUN_NL2CYPHER_EVAL=1`), nightly CI matrix over
   OpenAI + Anthropic against committed baselines.
 - **CI** — `ci.yml` (ruff + unit incl. the conformance ratchet + integration on
-  Py 3.11/3.12 against Arango 3.11) on every push/PR; `nl2cypher-eval.yml` nightly (non-blocking); and
+  Py 3.11/3.12 against Arango 3.11, and 3.12.12 for vector search) on every push/PR; `nl2cypher-eval.yml` nightly (non-blocking); and
   `tck-coverage.yml` weekly/manual, publishing translation and live-execution
   metrics while running the Neo4j cross-validation suites.
 

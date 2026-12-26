@@ -22,6 +22,21 @@ services:
       timeout: 2s
       retries: 40
 
+  # ArangoDB with vector indexes on, for the vector questions in
+  # tests/integration/test_field_service_live.py:
+  # ``docker compose --profile vector up -d arangodb-vector``. Vector search
+  # needs 3.12 and this server option. The patch version is pinned because the
+  # rules for using the index changed within 3.12. No volume: the test creates
+  # what it reads.
+  arangodb-vector:
+    image: arangodb:3.12.12
+    profiles: ["vector"]
+    command: ["--vector-index=true"]
+    environment:
+      - ARANGO_ROOT_PASSWORD=openSesame
+    ports:
+      - "127.0.0.1:28532:8529"
+
 volumes:
   arangodb_data:
 

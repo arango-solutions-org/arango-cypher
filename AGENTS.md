@@ -54,6 +54,7 @@ Testing (markers in `pyproject.toml`):
 ```bash
 pytest -m "not integration and not tck"            # fast unit + golden
 docker compose up -d && RUN_INTEGRATION=1 pytest -m integration   # integration (Arango :28529)
+docker compose --profile vector up -d arangodb-vector             # adds the vector search tests (Arango 3.12 :28532)
 docker compose -f docker-compose.neo4j.yml -p arango_cypher_neo4j up -d
 RUN_INTEGRATION=1 RUN_CROSS=1 pytest tests/integration/test_movies_crossvalidate.py   # Neo4j cross-val
 RUN_NL2CYPHER_EVAL=1 pytest tests/test_nl2cypher_eval_gate.py     # NL eval (needs LLM key)

@@ -1,0 +1,238 @@
+# The questions the field service data answers, in Cypher. README.md says how
+# they relate to the same questions in arango-sparql-py.
+#
+#   needs      the search features the query uses; none is plain Cypher
+#   params     the query's parameters; a value may name one of `values` below
+#   answer     the keys x takes, in any order
+#   ordered    true: the answer's order matters
+#   undecided  keys that may be in the answer or not (a point on a boundary)
+#   counts     n by x
+#   refused    the error code, instead of an answer
+#   waits_for  the work package without which the question fails
+#
+# "The depot" is (13.40, 52.50). "The district" is the box from (13.42, 52.48)
+# to (13.47, 52.52).
+
+values:
+  depot: {type: Point, coordinates: [13.40, 52.50]}
+  antimeridian: {type: Point, coordinates: [180, -16.5]}
+  district:
+    type: Polygon
+    coordinates: [[[13.42, 52.48], [13.47, 52.48], [13.47, 52.52], [13.42, 52.52], [13.42, 52.48]]]
+  district_clockwise:
+    type: Polygon
+    coordinates: [[[13.42, 52.48], [13.42, 52.52], [13.47, 52.52], [13.47, 52.48], [13.42, 52.48]]]
+
+questions:
+  - id: T1
+    question: Which tickets mention a late delivery?
+    needs: [text]
+    waits_for: WP-CY-TEXT
+    cypher: |
+      CALL arango.search_text('Ticket', 'body', 'late delivery') YIELD node
+      RETURN node._key AS x
+    answer: [t01, t02, t03, t35]
+
+  - id: T2
+    question: What are the two best matches for "renewal price"?
+    needs: [text]
+    waits_for: WP-CY-TEXT
+    cypher: |
+      CALL arango.search_text('Ticket', 'body', 'renewal price', 2) YIELD node, score
+      RETURN node._key AS x, score ORDER BY score DESC
+    answer: [t08, t07]
+    ordered: true
+
+  - id: T3
+    question: Which customers raised tickets about late delivery?
+    needs: [text]
+    waits_for: WP-CY-TEXT
+    cypher: |
+      CALL arango.search_text('Ticket', 'body', 'late delivery') YIELD node
+      MATCH (node)-[:raisedBy]->(c:Customer)
+      RETURN DISTINCT c._key AS x
+    answer: [acme, globex, initech]
+
+  - id: T4
+    question: Which tickets match "?"?
+    needs: [text]
+    waits_for: WP-CY-TEXT
+    cypher: |
+      CALL arango.search_text('Ticket', 'body', '?') YIELD node
+      RETURN node._key AS x
+    answer: []
+
+  - id: T5
+    question: How many tickets at each site mention a refund?
+    needs: [text]
+    waits_for: WP-CY-TEXT
+    cypher: |
+      CALL arango.search_text('Ticket', 'body', 'refund') YIELD node
+      MATCH (node)-[:atSite]->(s:Site)
+      RETURN s._key AS x, count(*) AS n
+    counts: {mitte: 2, east: 1, north-out: 1}
+
+  - id: T6
+    question: Which customers match "acme" by text?
+    needs: [text]
+    waits_for: WP-CY-TEXT
+    cypher: |
+      CALL arango.search_text('Customer', 'name', 'acme') YIELD node
+      RETURN node._key AS x
+    refused: SEARCH_INDEX_MISSING
+
+  - id: G1
+    question: Which sites are within 5 km of the depot?
+    needs: [geo]
+    waits_for: WP-CY-GEO
+    params: {depot: depot}
+    cypher: |
+      MATCH (s:Site) WHERE arango.geo_distance(s.location, $depot) <= 5000
+      RETURN s._key AS x
+    answer: [mitte, north-in, east, boundary]
+
+  - id: G2
+    question: What are the three sites nearest the depot?
+    needs: [geo]
+    waits_for: WP-CY-GEO
+    params: {depot: depot}
+    cypher: |
+      MATCH (s:Site) WHERE arango.geo_distance(s.location, $depot) IS NOT NULL
+      RETURN s._key AS x ORDER BY arango.geo_distance(s.location, $depot) LIMIT 3
+    answer: [mitte, boundary, east]
+    ordered: true
+
+  - id: G3
+    question: Which sites are inside the district?
+    needs: [geo]
+    params: {district: district}
+    cypher: |
+      MATCH (s:Site) WHERE arango.geo_contains($district, s.location)
+      RETURN s._key AS x
+    answer: [east, canal]
+    undecided: [boundary]
+
+  - id: G3-clockwise
+    question: Which sites are inside the district, written the other way round?
+    needs: [geo]
+    waits_for: WP-CY-GEO
+    params: {district: district_clockwise}
+    cypher: |
+      MATCH (s:Site) WHERE arango.geo_contains($district, s.location)
+      RETURN s._key AS x
+    answer: [east, canal]
+    undecided: [boundary]
+
+  - id: G4
+    question: Which sites are within 5 km of the depot, nearest first, and how far away is each?
+    needs: [geo]
+    waits_for: WP-CY-GEO
+    params: {depot: depot}
+    cypher: |
+      MATCH (s:Site) WITH s, arango.geo_distance(s.location, $depot) AS d WHERE d <= 5000
+      RETURN s._key AS x, d ORDER BY d
+    answer: [mitte, boundary, east, north-in]
+    ordered: true
+
+  - id: G5
+    question: Which sites are within 5 km of a point on the antimeridian?
+    needs: [geo]
+    params: {place: antimeridian}
+    cypher: |
+      MATCH (s:Site) WHERE arango.geo_distance(s.location, $place) <= 5000
+      RETURN s._key AS x
+    answer: [fiji-west, fiji-east]
+
+  - id: G6
+    question: Which sites are not within 5 km of the depot?
+    needs: [geo]
+    params: {depot: depot}
+    cypher: |
+      MATCH (s:Site) WHERE NOT arango.geo_distance(s.location, $depot) <= 5000
+      RETURN s._key AS x
+    answer: [north-out, fiji-west, fiji-east, swapped]
+
+  - id: G7
+    question: Which sites touch the district?
+    needs: [geo]
+    params: {district: district}
+    cypher: |
+      MATCH (s:Site) WHERE arango.geo_touches(s.location, $district)
+      RETURN s._key AS x
+    refused: UNKNOWN_EXTENSION
+
+  - id: G8
+    question: Which sites are not inside the district?
+    needs: [geo]
+    waits_for: WP-CY-GEO
+    params: {district: district}
+    cypher: |
+      MATCH (s:Site) WHERE NOT arango.geo_contains($district, s.location)
+      RETURN s._key AS x
+    answer: [mitte, north-in, north-out, yard, fiji-west, fiji-east, swapped]
+    undecided: [boundary]
+
+  - id: V1
+    question: Which four tickets sound most like the customer is frustrated?
+    needs: [vector]
+    waits_for: WP-CY-VEC
+    params: {vector: the customer is frustrated}
+    cypher: |
+      CALL arango.search_vector('Ticket', 'body', $vector, 4) YIELD node, score
+      RETURN node._key AS x, score ORDER BY score DESC
+    answer: [t16, t17, t19, t18]
+    ordered: true
+
+  - id: V2
+    question: Of the four tickets that sound most like the customer is frustrated, which are open?
+    needs: [vector]
+    waits_for: WP-CY-VEC
+    params: {vector: the customer is frustrated}
+    cypher: |
+      CALL arango.search_vector('Ticket', 'body', $vector, 4) YIELD node
+      WITH node WHERE node.status = 'open'
+      RETURN node._key AS x
+    answer: [t16, t19]
+
+  - id: X1
+    question: Which tickets about late delivery are at sites within 5 km of the depot?
+    needs: [text, geo]
+    waits_for: WP-CY-TEXT
+    params: {depot: depot}
+    cypher: |
+      CALL arango.search_text('Ticket', 'body', 'late delivery') YIELD node
+      MATCH (node)-[:atSite]->(s:Site) WHERE arango.geo_distance(s.location, $depot) <= 5000
+      RETURN node._key AS x
+    answer: [t01, t03]
+
+  - id: X2
+    question: Of the four tickets that sound most like the customer is frustrated, which are in the district?
+    needs: [vector, geo]
+    waits_for: WP-CY-VEC
+    params: {vector: the customer is frustrated, district: district}
+    cypher: |
+      CALL arango.search_vector('Ticket', 'body', $vector, 4) YIELD node
+      MATCH (node)-[:atSite]->(s:Site) WHERE arango.geo_contains($district, s.location)
+      RETURN node._key AS x
+    answer: [t16, t19]
+
+  - id: N1
+    question: Which tickets are closed?
+    needs: []
+    cypher: |
+      MATCH (t:Ticket) WHERE t.status = 'closed' RETURN t._key AS x
+    answer: [t06, t10, t14, t17, t18, t20, t21, t22, t34, t39]
+
+  - id: N2
+    question: How many tickets has each site?
+    needs: []
+    cypher: |
+      MATCH (t:Ticket)-[:atSite]->(s:Site) RETURN s._key AS x, count(t) AS n
+    counts: {boundary: 2, canal: 4, east: 5, fiji-east: 1, fiji-west: 2, mitte: 7, north-in: 3, north-out: 3, swapped: 3, unplaced: 3, unsurveyed: 2, yard: 5}
+
+  - id: N3
+    question: How many tickets has each customer raised?
+    needs: []
+    cypher: |
+      MATCH (t:Ticket)-[:raisedBy]->(c:Customer) RETURN c._key AS x, count(t) AS n
+    counts: {acme: 6, globex: 5, hooli: 5, initech: 5, stark: 5, tyrell: 5, umbrella: 4, wayne: 5}

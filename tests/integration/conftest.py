@@ -181,6 +181,48 @@ def arango_pytest_url() -> str:
     subprocess.run(down, cwd=root, capture_output=True, text=True)
 
 
+#: An ArangoDB started with ``--vector-index``. Without that option a server has
+#: no ``APPROX_NEAR_*`` functions, and the 3.11 of the other tests has none at all.
+VECTOR_URL_ENV = "ARANGO_VECTOR_URL"
+DEFAULT_VECTOR_URL = "http://localhost:28532"
+
+
+@pytest.fixture(scope="session")
+def arango_vector_server() -> tuple[Any, str, str]:
+    """A client of the ArangoDB with vector indexes, and its user and password.
+
+    ``docker compose --profile vector up -d arangodb-vector`` starts one.
+    ``ARANGO_VECTOR_URL`` names another, and then a server that is unreachable
+    or has no vector indexes is a failure, not a skip, so CI cannot pass
+    without it.
+    """
+    from arango.exceptions import ArangoError
+    from requests.exceptions import ConnectionError as RequestsConnectionError
+
+    named = os.environ.get(VECTOR_URL_ENV)
+    url = named or DEFAULT_VECTOR_URL
+    refusal = remote_target_refusal({**os.environ, "ARANGO_URL": url})
+    if refusal:
+        pytest.fail(refusal, pytrace=False)
+    user = os.environ.get("ARANGO_USER", "root")
+    password = os.environ.get("ARANGO_PASS", "openSesame")
+    client = ArangoClient(hosts=url)
+    # Asked before anything is written: whatever else listens on the port is
+    # left alone.
+    try:
+        client.db("_system", username=user, password=password).aql.validate(
+            "RETURN APPROX_NEAR_COSINE([1], [1])"
+        )
+    except (ArangoError, RequestsConnectionError, ConnectionError) as exc:
+        if named:
+            pytest.fail(f"{VECTOR_URL_ENV} {url} is not an ArangoDB with vector indexes: {exc}")
+        pytest.skip(
+            f"no ArangoDB with vector indexes at {url} ({exc}): "
+            "docker compose --profile vector up -d arangodb-vector"
+        )
+    return client, user, password
+
+
 # ---------------------------------------------------------------------------
 # LDBC databases (tests/ldbc/stack.py): started for the session and removed
 # afterwards, unless ARANGO_URL / NEO4J_URI point at a server someone else runs.
