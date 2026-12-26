@@ -1782,7 +1782,13 @@ instead), `COLLECTIONS()` (`COLLECTION_LIST_CALL`) and `PREGEL_RESULT()`
 reads it directly after the scan (or fused into it): one the query merely
 computes (`LET m = <test> FILTER NOT m`), or that sits behind a `SORT`,
 `LIMIT`, `COLLECT`, subquery or another loop, does not count, so Layer 4
-injects the tenant FILTER and Layer 5 refuses the query without it. An admin session, the only kind
+injects the tenant FILTER and Layer 5 refuses the query without it. Layer 5
+checks scans, index lookups, traversals and a 3.12 `JoinNode`'s lookups; any
+other plan node that reads or changes a collection (writes, which can name a
+document by key, shortest-path and K-paths searches, views, vector search, and
+node types it does not know) is refused in a schema with tenant data
+(`UNCHECKED_PLAN_NODE`), so Cypher writes do not run in such a session until a
+write policy is designed. An admin session, the only kind
 that may run `cross_tenant` queries (MT-7), is granted at `/connect` to a user
 the server lists in `ARANGO_CYPHER_ADMIN_USERS` (empty by default); `isAdmin`
 in the request alone is refused with 403 `admin_not_allowed`.

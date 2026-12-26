@@ -1482,3 +1482,56 @@ class TestTenantRoot:
         # TENANT_ROOT is Layer 5's job; Layer 4 leaves it alone.
         assert out == aql
         assert all("Tenant" not in c or "FILTER" not in c for c in changes)
+
+
+# ---------------------------------------------------------------------------
+# 3.12 JoinNode: each merged index lookup is its own FOR
+# ---------------------------------------------------------------------------
+
+
+class TestJoinNode:
+    @staticmethod
+    def _join(*members: dict[str, Any]) -> dict[str, Any]:
+        infos = [{k: m[k] for k in ("collection", "outVariable", "condition")} for m in members]
+        return {"type": "JoinNode", "id": 2, "indexInfos": infos}
+
+    def test_an_unscoped_lookup_in_a_join_gets_the_filter(self) -> None:
+        aql = (
+            "FOR a IN Employee FILTER a.TENANT_HEX_ID == @tenantId "
+            "FOR b IN Employee FILTER b.x == a.x RETURN [a, b]"
+        )
+        scoped = _index_node(
+            nid=2,
+            collection="Employee",
+            outvar="a",
+            condition=_dnf([_eq("a", "TENANT_HEX_ID", _TENANT_PARAM)]),
+        )
+        unscoped = _index_node(
+            nid=3, collection="Employee", outvar="b", condition=_dnf([_eq("b", "x", _value("1"))])
+        )
+        plan = _wrap_plan([_singleton_node(), self._join(scoped, unscoped), _return_node(nid=4)])
+        out, _, changes = _inject(aql=aql, plan=plan)
+        assert out == (
+            "FOR a IN Employee FILTER a.TENANT_HEX_ID == @tenantId "
+            "FOR b IN Employee\n  FILTER b.TENANT_HEX_ID == @tenantId FILTER b.x == a.x RETURN [a, b]"
+        )
+        assert len(changes) == 1
+
+    def test_a_join_with_every_lookup_scoped_is_left_alone(self) -> None:
+        aql = (
+            "FOR a IN Employee FILTER a.TENANT_HEX_ID == @tenantId "
+            "FOR b IN Employee FILTER b.TENANT_HEX_ID == @tenantId AND b.x == a.x RETURN [a, b]"
+        )
+        members = [
+            _index_node(
+                nid=n,
+                collection="Employee",
+                outvar=v,
+                condition=_dnf([_eq(v, "TENANT_HEX_ID", _TENANT_PARAM)]),
+            )
+            for n, v in ((2, "a"), (3, "b"))
+        ]
+        out, _, changes = _inject(
+            aql=aql, plan=_wrap_plan([_singleton_node(), self._join(*members), _return_node(nid=4)])
+        )
+        assert (out, changes) == (aql, [])

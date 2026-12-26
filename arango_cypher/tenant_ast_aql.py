@@ -117,6 +117,7 @@ from .tenant_plan_collections import (
     traversal_reachable_vertex_collections,
     traversal_tenant_fields,
 )
+from .tenant_plan_nodes import join_members
 from .tenant_plan_validator import (
     expr_scopes_tenant,
     guarding_filter_exprs,
@@ -953,6 +954,10 @@ def _walk_plan(
             rewriter.rewrite_index(node, guarding_filter_exprs(nodes, node))
         elif ntype == "TraversalNode":
             rewriter.rewrite_traversal(node, guarding_filter_exprs(nodes, node))
+        elif ntype == "JoinNode":
+            # 3.12 merges index lookups into one node; each is its own FOR.
+            for member in join_members(node) or []:
+                rewriter.rewrite_index(member, guarding_filter_exprs(nodes, node))
         elif ntype == "SubqueryNode":
             sub_plan = node.get("subquery") or {}
             if isinstance(sub_plan, dict):
