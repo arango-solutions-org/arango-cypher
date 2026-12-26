@@ -559,7 +559,7 @@ pytest
 
 ### Continuous integration
 
-- **`.github/workflows/ci.yml`** — `ruff check` + `ruff format --check`, `mypy`, unit tests on Python 3.11/3.12 (including the TCK conformance ratchet), a packaging smoke test, and integration tests on Python 3.12 against a CI-spun ArangoDB 3.11 (including the TCK execution ratchet). Runs on every push / PR to `main`.
+- **`.github/workflows/ci.yml`** — `ruff check` + `ruff format --check`, `mypy`, unit tests on Python 3.11/3.12 (including the TCK conformance ratchet), a packaging smoke test, and integration tests on Python 3.12 against a CI-spun ArangoDB 3.11 (including the TCK execution ratchet), plus ArangoDB 3.12.12 started with `--vector-index` for the vector-search questions. Runs on every push / PR to `main`.
 - **`.github/workflows/nl2cypher-eval.yml`** — nightly NL → Cypher regression gate. Spins up ArangoDB 3.11, seeds the eval fixtures, then runs the live gate as a `strategy.matrix` of two provider rows:
   - `openai` → `gpt-4o-mini` → gates against [`tests/nl2cypher/eval/baseline.json`](tests/nl2cypher/eval/baseline.json)
   - `anthropic` → `claude-haiku-4-5` → gates against [`tests/nl2cypher/eval/baseline.anthropic.json`](tests/nl2cypher/eval/baseline.anthropic.json)
