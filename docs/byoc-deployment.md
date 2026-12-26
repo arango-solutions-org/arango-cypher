@@ -5,7 +5,10 @@ cluster via the **Arango Container Manager** manual-packaging path: a single
 flat tarball onto a platform-provided Python base image. No OCI registry, no
 `docker build`.
 
-**Verified live on `prod.demo.pilot.arango.ai`**, 2026-09-28: package
+**Current:** 0.4.6-1 (tag v0.4.6) on `prod.demo.pilot.arango.ai`, database
+`IAM`, deployed and verified 2026-12-26.
+
+**First verified live on `prod.demo.pilot.arango.ai`**, 2026-09-28: package
 `arango-cypher-py 0.2.0-2`, service `arango-user-defined-ddrnc`, database `AIM`,
 at `/_service/uds/_db/AIM/arango-cypher-py/` — 38 routes, Workbench serving with
 both assets, 44 sample queries.
@@ -31,7 +34,7 @@ itself; everything below is what differs for this package.
 │      └─ exec uvicorn arango_cypher.service:app               │
 │                                                              │
 │   FastAPI app                                                │
-│      ├─ /translate /execute /nl2cypher …  (38 routes)        │
+│      ├─ /translate /execute /nl2cypher …  (API routes)       │
 │      ├─ /frontend  → ui/dist   (AMP mount)                   │
 │      └─ /ui        → ui/dist   (legacy mount)                │
 └───────────────────────┬──────────────────────────────────────┘
@@ -41,6 +44,11 @@ itself; everything below is what differs for this package.
 ```
 
 ## Quick start
+
+Run these in a worktree of the tag you release, not in a checkout you work in:
+`uv run --group deploy` re-syncs that checkout's environment to the deploy
+group and drops the dev extras. The full procedure is in
+[Releasing a tag from a git worktree](#releasing-a-tag-from-a-git-worktree).
 
 ```bash
 # SERVICE_ROOT_PATH must name the database ARANGO_DB (in .env) deploys into.
@@ -211,8 +219,11 @@ SERVICE_ROOT_PATH=/_service/uds/_db/<db>/<instance> bash scripts/package-byoc.sh
 The platform's deploy `env` map carries platform metadata only — it does **not**
 forward arbitrary application environment to the container, so passing
 `ROOT_PATH` there is silently ignored (verified). The packager therefore writes
-it into a minimal bundled `.env`, which `load_dotenv()` picks up at
-`arango_cypher/service/app.py:30`.
+it into a minimal bundled `.env`, which the service loads at import
+(`_load_dotenv_unless_disabled` in `arango_cypher/service/app.py`;
+`ARANGO_CYPHER_NO_DOTENV=1` skips it). With `PACKAGE_INCLUDE_ENV=1` the packager
+copies the repo `.env` over that file, so the repo `.env` must then set
+`ROOT_PATH` itself.
 
 Skip it and the Workbench still works — Vite's `base: "./"` makes its assets
 prefix-relative — but `/docs` renders a Swagger page that requests
@@ -221,7 +232,7 @@ instead of this service. A 200 on `/docs` is therefore not evidence that `/docs`
 is correct; check which spec Swagger actually fetches.
 
 **`/sample-queries` reads from `tests/`.** The handler
-(`arango_cypher/service/routes/schema.py:588`) resolves
+(`sample_queries` in `arango_cypher/service/routes/schema.py`) resolves
 `<root>/tests/fixtures/datasets/*/query-corpus.yml`. Those files live under
 `tests/` but are demo content, not test scaffolding — the first bring-up
 returned `{"queries": []}` until the packager bundled them. 12K of YAML for 44
@@ -251,6 +262,10 @@ Set these in the Container Manager UI (preferred) or bundle a sanitized `.env`.
 | `ARANGO_CYPHER_ISSUE_REPO`, `ARANGO_CYPHER_ISSUE_TOKEN` | error inbox (above); both or neither |
 | `ARANGO_CYPHER_ISSUE_FLUSH_S` | seconds between issue count updates (default 60) |
 | `ARANGO_CYPHER_SCHEMA_RECHECK_S` | seconds between background rechecks of a served schema per database (default 300; 0 = off) |
+| `ARANGO_CYPHER_PLATFORM_AUTH` | `auto` (default) uses the platform login when the operator injected its variables; `off` disables `/connect/platform` |
+| `ARANGO_CYPHER_PLATFORM_CA_BUNDLE`, `ARANGO_CYPHER_PLATFORM_VERIFY_TLS` | TLS for the platform endpoint: another CA bundle, or `on`/`off` to override the default (the injected `ARANGO_DEPLOYMENT_CA`) |
+| `ARANGO_CYPHER_SIDECAR_TOKEN_LIFETIME_S` | lifetime of a token minted through the sidecar (default 3600) |
+| `ARANGO_CYPHER_NO_DOTENV` | `1` skips loading the bundled `.env` |
 | `ARANGO_CYPHER_ADMIN_USERS` | comma-separated ArangoDB users whose `/connect` may ask for `isAdmin` (needed for `cross_tenant` queries); empty by default, so no session is an admin |
 
 ## Rollback

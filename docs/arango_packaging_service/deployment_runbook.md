@@ -15,7 +15,10 @@ Operator-facing checklist for packaging and deploying this service to the Arango
 > longer headless** (PRD §13 — the Workbench ships by default, `--no-ui` opts
 > out), and the analyzer pin quoted below is stale; the band lives in
 > `pyproject.toml`. The "PRD §4.4 scope note" reference is also stale — the
-> Workbench scope note is now §6.4.
+> Workbench scope note is now §6.4. §3 below says the variables are set on the
+> deployment spec and not baked into the tarball: the platform's deploy `env`
+> map does not forward application variables, and `ROOT_PATH` is baked into the
+> bundled `.env` (see `byoc-deployment.md`).
 
 ## Scope
 
@@ -60,7 +63,7 @@ Populated on the Container Manager deployment spec, **not** baked into the tarba
 | `ARANGO_URL` | yes | e.g. `http://arangodb:8529`. Set to whatever the deployed service should reach. |
 | `ROOT_PATH` | yes (Platform) | The subpath where the service is mounted on the Arango Platform (e.g., `/_service/uds/_db/my_db/my_mount`). Required for `/docs` and `/frontend` to load assets correctly. |
 | `ARANGO_DB` | default `_system` | Default DB for `/connect` form pre-fill only; every request supplies its own. |
-| `ARANGO_USER`, `ARANGO_PASS` | yes if using the defaults path | Same — used to pre-fill the `/connect-defaults` endpoint; per-request creds override. |
+| `ARANGO_USER`, `ARANGO_PASSWORD` (`ARANGO_PASS` is deprecated) | yes if using the defaults path | Same — used to pre-fill the `/connect/defaults` endpoint; per-request creds override. |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENROUTER_API_KEY` | at least one, only if NL endpoints are used | Drives the `/nl2cypher` and `/nl2aql` pipelines. Pure Cypher→AQL does **not** need an LLM. |
 | `LLM_PROVIDER` | optional | `openai` \| `anthropic` \| `openrouter`. Defaults to auto-detect in `get_llm_provider()`. |
 | `CORS_ALLOWED_ORIGINS` | optional | Comma-separated or `*`. Tighten for production. |
