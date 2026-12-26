@@ -16,7 +16,7 @@ Two paths, one codebase:
 - **ANTLR-based Cypher parser** — parses Cypher into a parse tree using the openCypher ANTLR grammar.
 - **Safe AQL output** — uses bind parameters (`@@collection`, `@param`) throughout; never interpolates user input.
 - **Dot-path property access** — supports nested document property access (e.g. `n.address.zip`) in expressions and projections.
-- **Arango Cypher profile** — JSON-serializable manifest (`get_cypher_profile`) and `validate_cypher_profile` for NL/agent gateways ([`docs/python_prd.md`](docs/python_prd.md) §2A).
+- **Arango Cypher profile** — JSON-serializable manifest (`get_cypher_profile`) and `validate_cypher_profile` for NL/agent gateways ([`docs/PRD.md`](docs/PRD.md) §6.1, §10.2).
 
 ### NL → Cypher pipeline (WP-25)
 
@@ -27,30 +27,33 @@ Two paths, one codebase:
 - **Prompt caching (WP-25.4)** — cache-friendly section ordering in `PromptBuilder`. OpenAI's automatic prefix caching (≥ 1024 tokens) just works; Anthropic gets an explicit `cache_control: {type: "ephemeral"}` split via `split_system_for_anthropic_cache()`. `cached_tokens` is propagated uniformly across providers and surfaced on `NL2CypherResult` / `NL2AqlResult` and the HTTP responses.
 - **Evaluation harness + regression gate (WP-25.5)** — 31-case corpus across `movies_pg` + `northwind_pg`, five categories (baseline / few_shot_bait / typo / hallucination_bait / multi_hop), reproducible runner with `--with-db`, 5 pp / +20 % / +0.3-retry tolerance policy, and a nightly CI matrix across OpenAI + Anthropic.
 
-**Quality baseline** (live, 31 cases, both fixture DBs seeded, all WP-25.1/.2/.3 paths engaged):
+**Quality baseline** — the committed baselines the nightly gate compares against (31 cases; `tests/nl2cypher/eval/baseline*.json`):
 
 | Metric | OpenAI `gpt-4o-mini` | Anthropic `claude-haiku-4-5` |
 |---|---|---|
+| generated | 2026-07-21, without a database | 2026-04-20, `--with-db` (fixture DBs seeded) |
 | parse_ok | 100.0 % | 100.0 % |
-| pattern_match | 93.5 % | **100.0 %** |
+| pattern_match | 83.9 % | **100.0 %** |
 | baseline | 100 % | 100 % |
 | few_shot_bait | 100 % | 100 % |
 | hallucination_bait | 100 % | 100 % |
 | multi_hop | 100 % | 100 % |
-| typo | 66.7 % | **100 %** |
+| typo | 16.7 % | **100 %** |
 | retries_mean | 0.000 | 0.000 |
+
+The typo cases depend on entity resolution against the seeded databases, so a baseline taken without a database scores them low.
 
 Baselines are committed at [`tests/nl2cypher/eval/baseline.json`](tests/nl2cypher/eval/baseline.json) and [`tests/nl2cypher/eval/baseline.anthropic.json`](tests/nl2cypher/eval/baseline.anthropic.json). Regenerate via `python -m tests.nl2cypher.eval.runner --config full --with-db --baseline`. See [`arango_cypher/nl2cypher/README.md`](arango_cypher/nl2cypher/README.md) for module internals.
 
 ## Status
 
-> **Active development (v0.2.x).**
+> **Active development (v0.4.x).**
 >
-> - **Cypher → AQL transpiler** — broad read/write subset across PG, LPG, and hybrid mappings (see [Supported Cypher subset](#supported-cypher-subset)). The current translation-only openCypher TCK result is 2,676 / 3,861 (69.3%); see the generated [TCK report](tests/tck/COVERAGE_REPORT.md) and [capability matrix](docs/cypher_capability_matrix.md) for scope and semantic caveats.
-> - **NL → Cypher pipeline** — WP-25 closed 2026-04-20. Dynamic few-shot, entity resolution, EXPLAIN-grounded retry, prompt caching, eval harness + nightly regression gate. NL corrections feed back into few-shot retrieval (Wave 4o).
-> - **Multi-tenant safety** — Phase 1 shipped (Wave 7): session-bound tenant on connect, EXPLAIN-plan validator, `safe_execute` on execute paths. Algorithmic Cypher/AQL tenant injection (Layers 3–4) remains planned — see [`docs/multitenant_prd.md`](docs/multitenant_prd.md).
+> - **Cypher → AQL transpiler** — broad read/write subset across PG, LPG, and hybrid mappings (see [Supported Cypher subset](#supported-cypher-subset)). On the openCypher TCK, 3,812 of 3,861 scenarios (98.7%) pass when executed against ArangoDB (`tests/tck/execution_ledger.tsv`, last regenerated 2026-11-23); see the [TCK conformance plan](docs/cypher_tck_conformance_plan.md) for what is left and the [capability matrix](docs/cypher_capability_matrix.md) for scope and semantic caveats.
+> - **NL → Cypher pipeline** — WP-25 closed 2026-04-20. Dynamic few-shot, entity resolution, EXPLAIN-grounded retry, prompt caching, eval harness + nightly regression gate, all running on arango-query-core's shared `NLQueryEngine`. NL corrections feed back into few-shot retrieval (Wave 4o).
+> - **Multi-tenant safety** — all six layers shipped: session-bound tenant on connect, NL guardrail, Cypher and AQL tenant injection (Layers 3–4), the EXPLAIN-plan validator (Layer 5) and `safe_execute` (Layer 6), plus an audited admin bypass. The security review (MT-8) is ongoing — see [`docs/multitenant_prd.md`](docs/multitenant_prd.md).
 
-**Roadmap:** Compiler architecture (normalized AST / logical plan), broader openCypher compliance, and remaining multi-tenant layers are described in [`docs/python_prd.md`](docs/python_prd.md) and [`docs/implementation_plan.md`](docs/implementation_plan.md). Project assessment: [`docs/2026-05-26-project-assessment.md`](docs/2026-05-26-project-assessment.md).
+**Roadmap:** see [`docs/PRD.md`](docs/PRD.md) §14 (current state) and §15 (roadmap). Project assessment: [`docs/2026-05-26-project-assessment.md`](docs/2026-05-26-project-assessment.md).
 
 ## Supported Cypher subset
 
@@ -67,7 +70,7 @@ The v0 translator supports:
 - Arithmetic and unary `+`/`-` in expressions (e.g. in `WHERE` and `RETURN`)
 - Bounded variable-length relationship patterns (e.g. `*1..2`, `*` with defaults)
 - `UNION` / `UNION ALL` between compatible `RETURN` shapes (lowered to AQL `UNION_DISTINCT()` / `UNION()`)
-- `OPTIONAL MATCH` — both as a companion to `MATCH` (LET/FIRST subquery) and as the sole reading clause (null-fallback wrapper)
+- `OPTIONAL MATCH` — one row per match, or one null row when nothing matches, after `MATCH`, after `WITH`, or as the sole reading clause
 
 - `arango.*` extension functions via registry: search (`bm25`, `tfidf`, `analyzer`), vector (`cosine_similarity`, `l2_distance`, `approx_near_cosine`, `approx_near_l2`), geo (`distance`, `geo_distance`, `geo_contains`, `geo_intersects`, `geo_in_range`, `geo_point`), document (`attributes`, `has`, `merge`, `unset`, `keep`, `zip`, `value`, `values`, `flatten`, `parse_identifier`, `document`)
 
@@ -89,12 +92,18 @@ The v0 translator supports:
 
 - `EXISTS { }` subqueries, regex `=~`, `FOREACH`, `COUNT { }` subqueries
 
-**Important limits:** multiple relationship types in one hop (`[:A|B]`),
-general Neo4j `CALL` procedures, temporal values/functions, and complex
-multi-part write pipelines remain unsupported. Typeless relationships and
-leading `WITH`/`UNWIND` pipelines have constrained support; see the
-[capability matrix](docs/cypher_capability_matrix.md) for requirements and
-known semantic differences.
+- Multiple relationship types in one hop (`[:A|B]`, also variable-length) when the types share a mapping style
+- Queries that need several AQL statements (e.g. `UNWIND … WITH … CREATE`) through `translate_plan()` / `execute_plan()`, run in one stream transaction
+- Temporal functions with constant arguments, folded at translate time with Neo4j semantics
+
+**Important limits:** Neo4j and APOC built-in procedures (`CALL db.labels()`)
+are refused; only procedures registered with the translator run. Temporal
+functions over values read at run time (`time(n.prop)`) and `allShortestPaths()`
+are not supported, and `shortestPath()` needs both endpoints bound first. A
+multi-type hop is refused across mixed mapping styles, in writes, and as a bare
+edge scan. Typeless relationships and leading `WITH`/`UNWIND` pipelines have
+constrained support; see the [capability matrix](docs/cypher_capability_matrix.md)
+for requirements and known semantic differences.
 
 ## Quick start
 
@@ -106,8 +115,8 @@ known semantic differences.
 ### Install
 
 ```bash
-git clone https://github.com/arango-solutions/arango-cypher-py.git
-cd arango-cypher-py
+git clone https://github.com/arango-solutions-org/arango-cypher.git
+cd arango-cypher
 
 python -m venv .venv
 source .venv/bin/activate
@@ -128,12 +137,28 @@ mapping = MappingBundle(
         "entities": {"Person": {"style": "COLLECTION", "collectionName": "persons"}},
         "relationships": {"KNOWS": {"style": "DEDICATED_COLLECTION", "edgeCollectionName": "knows"}},
     },
+    metadata={},
 )
 
 result = translate("MATCH (n:Person) RETURN n.name", mapping=mapping)
 print(result.aql)  # generated AQL
 print(result.bind_vars)  # bind parameters
 ```
+
+### Command line
+
+The `arango-cypher-py` command comes with the `[cli]`, `[service]` or `[dev]` extra:
+
+```bash
+arango-cypher-py --help
+echo 'MATCH (n:Person) RETURN n.name' | arango-cypher-py translate -m mapping.json
+arango-cypher-py run 'MATCH (n:Person) RETURN n.name LIMIT 5' --db movies_pg
+arango-cypher-py doctor          # connectivity, collections, analyzer availability
+```
+
+Subcommands: `translate`, `run`, `mapping`, `synthbank`, `mine-examples`, `doctor`.
+Connection settings default to the `ARANGO_*` variables; see
+[`.env.example`](.env.example) for the settings the CLI and service read.
 
 ### Queries that need several AQL statements
 
@@ -173,6 +198,7 @@ tenant-scope layers do not certify a plan's steps yet.
 
 ```python
 from arango import ArangoClient
+from arango_cypher import get_mapping, translate
 from arango_cypher.nl2cypher import nl_to_cypher, get_llm_provider
 
 db = ArangoClient(hosts="http://localhost:28529").db(
@@ -180,6 +206,7 @@ db = ArangoClient(hosts="http://localhost:28529").db(
     username="root",
     password="openSesame",
 )
+mapping = get_mapping(db)  # schema analysis of the live database (cached)
 
 result = nl_to_cypher(
     "who acted in 'Forest Gump'?",  # typo is intentional
@@ -191,7 +218,7 @@ result = nl_to_cypher(
 )
 
 print(result.cypher)  # MATCH (p:Person)-[:ACTED_IN]->(m:Movie {title: "Forrest Gump"}) ...
-print(result.aql)  # FOR p IN persons ...
+print(translate(result.cypher, mapping=mapping).aql)  # FOR p IN persons ...
 print(result.cached_tokens)  # provider-agnostic cache-hit count
 ```
 
@@ -284,7 +311,7 @@ Three things happen as a result:
 
 1. **Prompt injection** — the tenant clause is rendered into `PromptBuilder.render_system()` *before* the few-shot examples (so it wins on attention priority), instructing the LLM to bind a `:Tenant` node tied to `ctx.property = ctx.value`.
 2. **Postcondition validation** — `check_tenant_scope()` parses the generated Cypher and rejects it if no `:Tenant` label is bound to the configured property/value. Violations feed back into the retry loop with a hint; if the budget is exhausted, the call **fails closed** and returns `NL2CypherResult(cypher="", method="tenant_guardrail_blocked")` rather than silently issuing a cross-tenant query.
-3. **AQL postcondition** — the direct `nl_to_aql()` path applies a simpler `\bTenant\b` literal check on the generated AQL, since labels aren't carried into AQL syntax.
+3. **AQL postcondition** — the direct `nl_to_aql()` path checks the generated AQL against the tenant-scope manifest (tenant-scoped collections need a tenant-field filter; global-only queries pass), falling back to a `\bTenant\b` match when there is no manifest, since labels aren't carried into AQL syntax.
 
 The HTTP service mirrors this on `POST /nl2cypher` and `POST /nl2aql` via an optional `tenant_context: {property, value, display?}` field on the request body, and exposes `GET /tenants[?collection=<name>]` as a catalog probe for UI selectors. The Workbench UI auto-detects multi-tenant schemas (presence of a `Tenant` entity in the mapping), surfaces an amber **Tenant** pill in the header for ambient selection, and persists the choice per-`(url, database)` in `localStorage`.
 
@@ -383,17 +410,20 @@ uvicorn arango_cypher.service:app --host 0.0.0.0 --port 8000 --reload
 > uvicorn arango_cypher.service:app --host 0.0.0.0 --port 8000 --reload
 > ```
 
-Endpoints:
+The main endpoints are below; the full list is in [`docs/PRD.md`](docs/PRD.md) §6.3 and in the service's own `/openapi.json`.
 
 **Connection & session**
 - `POST /connect` — authenticate to ArangoDB, returns session token
 - `POST /disconnect` — tear down session
 - `GET /connections` — list active sessions (admin/debug)
-- `GET /connect/defaults` — `.env` defaults for connection dialog (password included only in public/dev mode)
+- `GET` / `POST /connect/platform`, `GET /connect/platform/diagnostics` — sign in with the Arango platform login (BYOC); see [`docs/byoc-deployment.md`](docs/byoc-deployment.md)
+- `GET /health` — liveness
+- `GET /connect/defaults` — `.env` defaults for the connection dialog; disabled when `ARANGO_CYPHER_PUBLIC_MODE` is on, and the password is left out unless `ARANGO_CYPHER_EXPOSE_DEFAULTS_PASSWORD=1`
 
 **Cypher → AQL**
 - `POST /translate` — Cypher → AQL + bind vars (no session needed)
 - `POST /execute` — translate and execute (requires session token)
+- `POST /execute-aql` — execute hand-written AQL (requires session token; goes through the tenant layers)
 - `POST /validate` — syntax-only or parse+translate validation
 - `POST /explain` — translate Cypher, run AQL EXPLAIN, return execution plan (requires session)
 - `POST /aql-profile` — translate Cypher, execute with profiling, return runtime stats + results (requires session)
@@ -401,14 +431,14 @@ Endpoints:
 
 **NL → Cypher / NL → AQL**
 - `POST /nl2cypher` — natural-language question → conceptual Cypher + translated AQL (optional DB-grounded entity resolution and EXPLAIN validation when a session is attached). Response includes `cached_tokens` for provider cost telemetry.
-- `POST /nl2aql` — natural-language question → AQL directly (exposes physical mapping; deliberately separate from the Cypher path, see [`docs/python_prd.md`](docs/python_prd.md) §1.3).
+- `POST /nl2aql` — natural-language question → AQL directly (exposes physical mapping; deliberately separate from the Cypher path, see [`docs/PRD.md`](docs/PRD.md) §5.2).
 
 ### Cypher Workbench UI
 
 A browser-based workbench with side-by-side Cypher and AQL editors, Explain/Profile support, and results display.
 
 ```bash
-# Build the UI (requires Node.js 18+)
+# Build the UI (requires Node.js 20.19+ or 22.12+, as Vite 8 does)
 cd ui && npm install && npm run build && cd ..
 
 # Start the service (serves both API and UI)
@@ -421,10 +451,10 @@ uvicorn arango_cypher.service:app --host 0.0.0.0 --port 8000
 
 **For development** (hot-reload):
 ```bash
-# Terminal 1: FastAPI backend
-uvicorn arango_cypher.service:app --host 0.0.0.0 --port 8000 --reload
+# Terminal 1: FastAPI backend on :8001, the port the Vite proxy targets
+./scripts/run_service.sh --port 8001 --reload   # strips dev-shell proxy variables
 
-# Terminal 2: Vite dev server (proxies API calls to :8000)
+# Terminal 2: Vite dev server (proxies API calls to :8001, see ui/vite.config.ts)
 cd ui && npm run dev
 # Open http://localhost:5173
 ```
@@ -442,25 +472,31 @@ Features:
 
 ```
 arango_cypher/          # Cypher parser + translate API + NL pipeline
-  _antlr/              # ANTLR-generated lexer/parser (no visitor — see CONTRIBUTING.md)
+  _antlr/              # ANTLR-generated lexer/parser (regenerate with scripts/regen_antlr.sh)
   parser.py            # Parse Cypher → parse tree
-  translate_v0.py      # Parse tree → AQL translation engine
+  _translate_v0/       # Parse tree → AQL translation engine (translate_v0.py is a shim)
+  plans.py, plan_exec.py # Multi-statement plans run in one stream transaction
   profile.py           # Arango Cypher profile manifest (get_cypher_profile)
   api.py               # Public translate() / profile / validate APIs
-  service.py           # FastAPI HTTP service + UI static mount
-  nl2cypher/           # WP-25: NL → Cypher → AQL pipeline
+  cli.py               # arango-cypher-py command line
+  schema_acquire.py    # Mapping acquisition from a live database
+  schema_cache.py      # Persistent schema-mapping cache
+  catalog/             # Schema-catalog sidecar (keeps analyzed mappings warm)
+  extensions/          # Built-in arango.* extension compilers
+  temporal/            # Cypher temporal types (Neo4j java.time semantics)
+  tenant_*.py          # Multi-tenant Layers 4–5: AQL rewrite, EXPLAIN-plan validator, plan cache
+  service/             # FastAPI HTTP service (app.py, routes/) + UI static mount (ui.py)
+  nl2cypher/           # WP-25: NL → Cypher → AQL pipeline (module table in its README.md)
     _core.py           #   PromptBuilder, rule-based fallback, nl_to_cypher()
     _aql.py            #   Direct NL → AQL path (exposes physical mapping)
-    providers.py       #   OpenAI / Anthropic / OpenRouter providers
-    fewshot.py         #   FewShotIndex + BM25Retriever  (WP-25.1)
+    adapter.py         #   Cypher seams for arango-query-core's NLQueryEngine
     entity_resolution.py #   EntityResolver w/ fuzzy matching (WP-25.2)
+    tenant_*.py        #   Tenant guardrail, scope manifest, Layer 3 Cypher rewrite
     corpora/*.yml      #   Seed few-shot corpora (movies / northwind / social)
 
-arango_query_core/      # Shared AQL building blocks
-  mapping.py           # MappingBundle / MappingResolver
-  aql.py               # AqlQuery / AqlFragment types
-  errors.py            # CoreError hierarchy
-  extensions.py        # Extension registry + policy
+# arango-query-core (separate package, a dependency): MappingBundle /
+# MappingResolver, AqlQuery types, CoreError, extension registry, the NL engine,
+# LLM providers and the few-shot index (arango_query_core.nl.*)
 
 ui/                    # Cypher Workbench UI (React + TypeScript + Vite)
   src/
@@ -471,9 +507,13 @@ ui/                    # Cypher Workbench UI (React + TypeScript + Vite)
 
 grammar/               # openCypher ANTLR grammar (Cypher.g4)
 tests/                 # Unit, golden, and integration tests
+  fixtures/            # Golden cases, mappings, seed datasets
+  integration/         # Live ArangoDB / Neo4j suites (RUN_INTEGRATION=1)
+  tck/                 # openCypher TCK harness + COVERAGE_REPORT.md
+  ldbc/                # LDBC SNB benchmark queries and mappings
   nl2cypher/eval/      # WP-25.5 eval harness: corpus + configs + runner + baselines
 docs/                  # PRD, design docs, query corpus
-.github/workflows/     # CI (ci.yml) + nightly NL-eval matrix (nl2cypher-eval.yml)
+.github/workflows/     # CI (ci.yml), nightly NL-eval matrix (nl2cypher-eval.yml), weekly TCK coverage (tck-coverage.yml)
 ```
 
 ## Running tests
@@ -519,12 +559,14 @@ pytest
 
 ### Continuous integration
 
-- **`.github/workflows/ci.yml`** — ruff lint, unit tests on Python 3.11/3.12, integration tests against a CI-spun ArangoDB 3.11. Runs on every push / PR to `main`.
+- **`.github/workflows/ci.yml`** — `ruff check` + `ruff format --check`, `mypy`, unit tests on Python 3.11/3.12 (including the TCK conformance ratchet), a packaging smoke test, and integration tests on Python 3.12 against a CI-spun ArangoDB 3.11 (including the TCK execution ratchet), plus ArangoDB 3.12.12 started with `--vector-index` for the vector-search questions. Runs on every push / PR to `main`.
 - **`.github/workflows/nl2cypher-eval.yml`** — nightly NL → Cypher regression gate. Spins up ArangoDB 3.11, seeds the eval fixtures, then runs the live gate as a `strategy.matrix` of two provider rows:
   - `openai` → `gpt-4o-mini` → gates against [`tests/nl2cypher/eval/baseline.json`](tests/nl2cypher/eval/baseline.json)
   - `anthropic` → `claude-haiku-4-5` → gates against [`tests/nl2cypher/eval/baseline.anthropic.json`](tests/nl2cypher/eval/baseline.anthropic.json)
 
   Required secrets: `OPENAI_API_KEY` (~$0.05/night), `ANTHROPIC_API_KEY` (~$0.10/night). Each row self-skips cleanly if its secret is absent. `fail-fast: false` so a single-provider regression doesn't mask the other. Cron `0 6 * * *` + `workflow_dispatch` for manual refreshes. This workflow does **not** block PRs (regression signal, not merge gate).
+
+- **`.github/workflows/tck-coverage.yml`** — weekly (Monday 05:20 UTC) and `workflow_dispatch`. Measures TCK translation (`tests/tck/analyze_coverage.py`) and live execution (`tests/tck/analyze_execution.py`), runs the Neo4j cross-validation suites (`pytest -m cross`), and uploads the reports as build artifacts. Does not block PRs.
 
 `docker-compose.pytest.yml` publishes **28530→8529** so it does not clash with the dev stack on **28529** or a native Arango on **8529**. The `arango_pytest_url` session fixture starts and tears that stack down for `test_profile_integration.py`.
 
@@ -621,11 +663,10 @@ flowchart TD
     Retry -.->|max retries exceeded<br/>+ tenant context active| Fail(["fail-closed:<br/>method = tenant_guardrail_blocked"])
 ```
 
-The LLM only sees the **conceptual** schema — label names, relationship types, properties — never the physical mapping. That invariant (§1.2 of the PRD) is why the NL path and the transpiler path remain cleanly decoupled: the `nl_to_aql()` alternative in `arango_cypher/nl2cypher/_aql.py` is deliberately separate, takes the full physical mapping as input, and is only used where the extra latitude is worth the loss of the invariant.
+The LLM only sees the **conceptual** schema — label names, relationship types, properties — never the physical mapping. That invariant ([`docs/PRD.md`](docs/PRD.md) §5.2) is why the NL path and the transpiler path remain cleanly decoupled: the `nl_to_aql()` alternative in `arango_cypher/nl2cypher/_aql.py` is deliberately separate, takes the full physical mapping as input, and is only used where the extra latitude is worth the loss of the invariant.
 
 ## Related projects
 
-- [arango-cypher-foxx](https://github.com/ArthurKeen/arango-cypher-foxx) — Foxx/JS implementation (runs inside ArangoDB coordinators)
 - [arango-schema-analyzer](https://github.com/ArthurKeen/arango-schema-analyzer) — schema detection and conceptual→physical mapping (PyPI package `arangodb-schema-analyzer`)
 
 ## License

@@ -12,10 +12,17 @@ the schema, and the transpiler converts it to AQL. This preserves the PRD
 | `adapter.py` | `CypherAdapter`: the Cypher seams of arango-query-core's `NLQueryEngine` (grammar prompt, few-shot index, parse + EXPLAIN validation, repair hint, tenant guardrail, and `normalize`: prose stripping + label repair) |
 | `engine_path.py` | `translate_with_engine()`: one `nl_to_cypher` LLM translation on `NLQueryEngine` (issue #24), mapped back to `NL2CypherResult` |
 | `_aql.py` | Direct `nl_to_aql()` (exposes physical mapping — deliberately separate from the Cypher path) |
-| `providers.py` | `LLMProvider` protocol + `OpenAIProvider` / `OpenRouterProvider` / `AnthropicProvider` (Messages API + native prompt caching) |
-| `fewshot.py` | `FewShotIndex` + `BM25Retriever` (WP-25.1) |
+| `postconditions.py` | Re-exports query-core's postcondition mechanism under the Cypher-facing name; home for Cypher-specific checks |
 | `entity_resolution.py` | `EntityResolver` for pre-flight entity resolution (WP-25.2) |
 | `tenant_guardrail.py` | Wave 4r tenant-scoping postcondition — `TenantContext`, `check_tenant_scope()`, `prompt_section()`. Fires when a context is active and the emitted Cypher contains no `:Tenant` binding; translator fails closed after retry exhaustion. |
+| `tenant_scope.py` | Per-entity tenant-scope classification (`TenantScopeManifest`) |
+| `tenant_ast_common.py` | Tenant-rewrite vocabulary shared by multi-tenant Layers 2–4 |
+| `tenant_ast_cypher.py` | Layer 3 Cypher AST tenant-injection rewriter (MT-3) |
+
+The LLM providers (`LLMProvider`, `get_llm_provider()`, OpenAI / OpenRouter /
+Anthropic) and the few-shot index (`FewShotIndex`, `BM25Retriever`, WP-25.1) live
+in arango-query-core, as `arango_query_core.nl.providers` and
+`arango_query_core.nl.fewshot`.
 | `corpora/*.yml` | Seed corpora for the default few-shot index |
 | `predicate_index_builder.py` | Synthbank step 1: `PredicateIndex` + signals from a conceptual schema |
 | `synthbank_renderers.py` | Synthbank step 2: one Cypher renderer per shared shape |
