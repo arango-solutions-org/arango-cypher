@@ -19,8 +19,8 @@ contributor who has not signed.
 ## Development setup
 
 ```bash
-git clone https://github.com/arango-solutions/arango-cypher-py.git
-cd arango-cypher-py
+git clone https://github.com/arango-solutions-org/arango-cypher.git
+cd arango-cypher
 
 python -m venv .venv
 source .venv/bin/activate
@@ -34,7 +34,7 @@ pip install -e ".[dev]"
 pytest -m "not integration and not tck"
 
 # With coverage
-pytest -m "not integration and not tck" --cov=arango_cypher --cov=arango_query_core
+pytest -m "not integration and not tck" --cov=arango_cypher
 
 # Integration tests (requires ArangoDB)
 docker compose up -d
@@ -44,6 +44,17 @@ RUN_INTEGRATION=1 pytest -m integration
 RUN_INTEGRATION=1 RUN_TCK=1 pytest -m tck
 ```
 
+The default suite includes the TCK conformance ratchet
+(`tests/tck/test_conformance_ratchet.py`). It fails when a scenario stops
+passing, and also when a scenario starts passing without being recorded, so a
+change that fixes TCK scenarios updates the ledger in the same PR:
+
+```bash
+./.venv/bin/python tests/tck/ledger.py --write
+# and, for the live-execution ledger (needs the integration ArangoDB):
+RUN_INTEGRATION=1 ./.venv/bin/python tests/tck/execution_ledger.py --write
+```
+
 ## Code style
 
 This project uses [Ruff](https://docs.astral.sh/ruff/) for linting and formatting.
@@ -51,17 +62,22 @@ This project uses [Ruff](https://docs.astral.sh/ruff/) for linting and formattin
 ```bash
 ruff check .
 ruff format --check .
+mypy
 ```
 
-Configuration is in `pyproject.toml` under `[tool.ruff]`.
+CI runs all three. Configuration is in `pyproject.toml` under `[tool.ruff]` and
+`[tool.mypy]`.
 
 ## Regenerating the ANTLR parser
 
 If you modify `grammar/Cypher.g4`, regenerate the Python parser:
 
 ```bash
-antlr4 -Dlanguage=Python3 -o arango_cypher/_antlr grammar/Cypher.g4
+scripts/regen_antlr.sh
 ```
+
+The script pins ANTLR 4.13.2 with `-visitor` and reproduces the committed files
+byte for byte; it needs a Java runtime.
 
 Do not hand-edit files in `arango_cypher/_antlr/`.
 
@@ -71,17 +87,21 @@ Translation test cases live in `tests/fixtures/cases/*.yml`. Each case has:
 
 - `id` — unique identifier (e.g. `C070`)
 - `name` — human-readable description
-- `mapping_fixture` — which mapping to use (`pg`, `lpg`, `hybrid`, `movies_lpg`)
+- `mapping_fixture` — a mapping name from `tests/fixtures/mappings/` (e.g. `pg`, `lpg`, `hybrid`, `movies_pg`)
+- `extensions_enabled` — whether `arango.*` extensions are on
+- `params` (optional) — query parameters
 - `cypher` — the Cypher query
 - `expected.aql` — the expected AQL output (or `null` if not yet implemented)
 - `expected.bind_vars` — expected bind variables
 
 Golden tests in `tests/test_translate_*_goldens.py` reference these cases by ID.
+After a deliberate change to emitted AQL, `scripts/update_goldens.py` rewrites
+only the `expected.aql` blocks of the cases you name.
 
 ## Project structure
 
 - `arango_cypher/` — Cypher parser and translator
-- `arango_query_core/` — shared types (AQL, mappings, errors, extensions)
+- `arango-query-core` (dependency, not in this repo) — shared types (AQL, mappings, errors, extensions) and the NL engine
 - `grammar/` — openCypher ANTLR grammar
 - `tests/` — unit, golden, integration, and TCK tests
 - `docs/` — PRD and design documents

@@ -22,8 +22,9 @@ Two paths share one engine:
   converts it to AQL. The LLM never sees physical mapping details; the transpiler
   never uses an LLM. (`arango_cypher/nl2cypher/`.)
 
-Key components: AQL core (`arango_query_core/`), FastAPI HTTP service
-(`arango_cypher/service.py`), Workbench UI (`ui/`, Vite/React/TS), CLI
+Key components: AQL core (the external `arango-query-core` package, imported as
+`arango_query_core`), FastAPI HTTP service (`arango_cypher/service/`, app object
+`arango_cypher.service:app`), Workbench UI (`ui/`, Vite/React/TS), CLI
 (`arango_cypher/cli.py`).
 
 ## Source of truth
@@ -37,15 +38,15 @@ Key components: AQL core (`arango_query_core/`), FastAPI HTTP service
 
 ## Build, run, test
 
-Dependencies are managed with `uv` (CI matrix: Python 3.11 / 3.12; Node 18+ for
+Dependencies are managed with `uv` (CI matrix: Python 3.11 / 3.12; Node 20.19+ or 22.12+ for
 the UI; ArangoDB 3.11+).
 
 ```bash
 uv sync                                            # install all deps
-python main.py                                     # run the service (entrypoint)
+python main.py                                     # run the service locally (uvicorn on $PORT, default 8000)
 uvicorn arango_cypher.service:app --reload         # ...or directly
-python -m arango_cypher.cli --help                 # CLI
-cd ui && npm install && npm run dev                # UI dev server (proxies :8000)
+arango-cypher-py --help                            # CLI (console script; needs the cli, service or dev extra)
+cd ui && npm install && npm run dev                # UI dev server (proxies to the service on :8001)
 cd ui && npm run build                             # build the SPA (dist/ is gitignored)
 ```
 
@@ -70,7 +71,8 @@ RUN_NL2CYPHER_EVAL=1 pytest tests/test_nl2cypher_eval_gate.py     # NL eval (nee
 - **Mapping styles:** PG (one collection per type), LPG (generic collections +
   type field), hybrid (a mix). The mapping is authoritative — never hardcode.
 - **ANTLR regen:** if `grammar/Cypher.g4` changes, regenerate with
-  `antlr4 -Dlanguage=Python3 -o arango_cypher/_antlr grammar/Cypher.g4`.
+  `scripts/regen_antlr.sh` (ANTLR 4.13.2 with `-visitor`; needs a Java runtime),
+  which reproduces the committed `arango_cypher/_antlr/` files byte for byte.
 - **Golden tests:** new translation capabilities ship with fixture-based golden
   tests in `tests/fixtures/cases/`.
 - Additional enforced rules live in `.cursor/rules/` (read-before-write,
@@ -88,12 +90,14 @@ RUN_NL2CYPHER_EVAL=1 pytest tests/test_nl2cypher_eval_gate.py     # NL eval (nee
 | Path | Purpose |
 | --- | --- |
 | `docs/PRD.md` | Consolidated PRD (source of truth) |
-| `main.py` | Service entrypoint (Arango ServiceMaker / platform deploy) |
+| `main.py` | Local service launcher (uvicorn) |
+| `entrypoint` | What the BYOC platform runs (`scripts/package-byoc.sh`, `docs/byoc-deployment.md`) |
 | `arango_cypher/api.py` | Public `translate()` / profile / validate APIs |
 | `arango_cypher/_translate_v0/` | Cypher→AQL transpiler core |
-| `arango_cypher/service.py` | FastAPI app |
-| `arango_cypher/nl2cypher/` | NL pipeline (few-shot, entity resolution, retry) |
-| `arango_query_core/` | Shared AQL building blocks + `MappingResolver` |
+| `arango_cypher/service/` | FastAPI app (`app.py`) and its routers (`routes/`) |
+| `arango_cypher/nl2cypher/` | NL pipeline: Cypher seams for query-core's `NLQueryEngine`, entity resolution, tenant rewrites |
+| `arango_cypher/tenant_plan_validator.py` | Multi-tenant Layer 5: EXPLAIN-plan validator |
+| `arango-query-core` (dependency) | Shared AQL building blocks, `MappingResolver`, NL engine, LLM providers |
 | `grammar/Cypher.g4` | openCypher ANTLR grammar |
 
 ## Optional: dark-factory drift mode

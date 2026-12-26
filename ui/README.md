@@ -1,73 +1,52 @@
-# React + TypeScript + Vite
+# Cypher Workbench UI
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The browser workbench for arango-cypher-py: Cypher and AQL editors side by side,
+natural-language questions, Explain/Profile, the schema and mapping, and results
+as a table or a graph. It is a React + TypeScript single-page app built with Vite,
+and it talks only to the arango-cypher-py HTTP service.
 
-Currently, two official plugins are available:
+Feature overview: the
+[Cypher Workbench UI section of the top-level README](../README.md#cypher-workbench-ui).
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Develop
 
-## React Compiler
+Requires Node.js 20.19+ or 22.12+ (Vite 8).
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+```bash
+# Terminal 1, from the repo root: the service on :8001, the port the dev proxy targets
+./scripts/run_service.sh --port 8001 --reload
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+# Terminal 2
+cd ui
+npm install
+npm run dev        # http://localhost:5173
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+The dev server forwards API paths to `http://localhost:8001`. The list of
+forwarded paths is in [`vite.config.ts`](vite.config.ts): a new service route
+the UI calls has to be added there too, or it fails only under `npm run dev`.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Check and build
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+npm run lint       # ESLint
+npm test           # Vitest (tests sit beside their source, e.g. src/api/client.test.ts)
+npm run build      # tsc -b, then vite build into dist/
 ```
+
+The service serves `dist/` (see `arango_cypher/service/ui.py`). `dist/` is
+gitignored, so rebuild after pulling UI changes; at startup the service logs a
+`UI bundle is stale` warning when `dist/` is older than `src/`.
+
+## Layout
+
+| Path | What it holds |
+| --- | --- |
+| `src/App.tsx` | The app shell and page layout |
+| `src/api/` | HTTP client (`client.ts`) and app state (`store.ts`) |
+| `src/components/` | Editors, panels, dialogs, schema and result graphs |
+| `src/lang/` | Cypher and AQL language support for CodeMirror (highlighting, completion, hover) |
+| `src/theme/`, `src/palette.css` | Arango colour palette and light/dark themes |
+
+Styling follows the Arango UI design rules in the repo's
+[`AGENTS.md`](../AGENTS.md#arango-ui-design-rules).
