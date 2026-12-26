@@ -1,7 +1,7 @@
 # arango-cypher-py — Product Requirements Document (Consolidated)
 
-**Status:** Active development · **v0.4.0**
-**Last updated:** 2026-12-13
+**Status:** Active development · **v0.4.5**
+**Last updated:** 2026-12-26
 **Owner:** arango-cypher-py maintainers
 
 > **This is the single, all-encompassing PRD for the project.** It consolidates the
@@ -12,9 +12,10 @@
 >
 > | Track | Detailed source of record |
 > | --- | --- |
-> | Full product PRD + per-feature changelog | [`python_prd.md`](./python_prd.md) |
-> | Cypher→AQL coverage completion | [`cypher_coverage_plan.md`](./cypher_coverage_plan.md) |
-> | Generated TCK measurements | [`../tests/tck/COVERAGE_REPORT.md`](../tests/tck/COVERAGE_REPORT.md) |
+> | Full product PRD + changelog to 2026-06 (later history: git tags) | [`python_prd.md`](./python_prd.md) |
+> | TCK conformance status and remaining work | [`cypher_tck_conformance_plan.md`](./cypher_tck_conformance_plan.md) |
+> | TCK measurements (per scenario) | [`../tests/tck/execution_ledger.tsv`](../tests/tck/execution_ledger.tsv) (live), [`../tests/tck/conformance_ledger.tsv`](../tests/tck/conformance_ledger.tsv) (dry run); generated view [`../tests/tck/COVERAGE_REPORT.md`](../tests/tck/COVERAGE_REPORT.md) |
+> | Cypher→AQL coverage for the FinReflectKG benchmark (historical) | [`cypher_coverage_plan.md`](./cypher_coverage_plan.md) |
 > | Feature-level compatibility contract | [`cypher_capability_matrix.md`](./cypher_capability_matrix.md) |
 > | Multi-tenant defense-in-depth | [`multitenant_prd.md`](./multitenant_prd.md) |
 > | Work-package execution plan | [`implementation_plan.md`](./implementation_plan.md) |
@@ -56,8 +57,9 @@ the platform as **Arango Cypher**.
 
 - **Product scope.** The deliverable is the conversion *service* (library + CLI +
   HTTP) and the NL pipelines that run inside it. The Workbench UI exists to
-  **debug** and **demo** the service; it is not a production multi-user workbench
-  and is not deployed by default (see §11).
+  **debug** and **demo** the service; it is not a production multi-user workbench.
+  The platform package ships it by default; `PACKAGE_INCLUDE_UI=0` builds a
+  headless one (see §13).
 - **Conceptual schema is the query interface.** All Cypher — hand-written,
   LLM-generated, or NL-derived — is expressed against the *logical* schema, never
   the physical ArangoDB layout. The mapping layer absorbs the difference, which is
@@ -264,6 +266,7 @@ mapping = MappingBundle(
         "entities": {"Person": {"style": "COLLECTION", "collectionName": "persons"}},
         "relationships": {"KNOWS": {"style": "DEDICATED_COLLECTION", "edgeCollectionName": "knows"}},
     },
+    metadata={},
 )
 result = translate("MATCH (n:Person) RETURN n.name", mapping=mapping)
 result.aql, result.bind_vars
@@ -1310,7 +1313,10 @@ have.
 ### 8.4 Not yet supported
 
 Neo4j's built-in procedures (`db.labels()` …: only registered procedures run,
-see "Registered procedures" in §9); durations held in variables, adding durations, `duration.between()`,
+see "Registered procedures" in §9). Over values read at run time with default
+options (constant temporal expressions are folded at translate time, and
+`temporal_strings=True` reads stored temporal strings; see "Temporal value
+library" below): durations held in variables, adding durations, `duration.between()`,
 `time()` and time-of-day values (`a.time + duration(…)` is null), time zones,
 and selecting from another temporal value (`date({date: d, day: 3})`);
 `allShortestPaths()` and a
@@ -1741,7 +1747,7 @@ leakage **structurally impossible, independent of LLM behavior**, via six layers
 | 0 | Storage | Disjoint SmartGraphs (per-tenant shard key) + satellite collections | Partial (analyzer metadata adopted) |
 | 1 | Session | Server-bound `@tenantId` from the authenticated session; body tenant ignored in tenant-user mode | **Done** |
 | 2 | LLM | Manifest-aware prompt + few-shot + regex postcheck + retry | **Done** |
-| 3 | Cypher AST | Algorithmic tenant-predicate injection on parsed Cypher | Phase 3a done (core); route wiring pending |
+| 3 | Cypher AST | Algorithmic tenant-predicate injection on parsed Cypher | **Done** (wired into `POST /nl2cypher`) |
 | 4 | AQL AST | Tenant-predicate injection on transpiled AQL; covers NL→AQL + `/execute-aql` | **Done** |
 | 5 | Pre-execute | EXPLAIN-plan validator refusing any plan that scans a tenant-scoped collection without a bind-var tenant predicate | **Done** |
 | 6 | Execute | `safe_execute` overrides client bind vars with the session tenant (session value wins) | **Done** |
@@ -1768,8 +1774,9 @@ the server lists in `ARANGO_CYPHER_ADMIN_USERS` (empty by default); `isAdmin`
 in the request alone is refused with 403 `admin_not_allowed`.
 
 Detailed threat model (T1–T9), the formal definition of "safe", per-layer
-specs, the red-team corpus, and remaining work (MT-6 plan-shape LRU, MT-7 admin
-bypass + audit log, MT-8 security review) live in
+specs, the plan-shape certification cache (MT-6), the admin bypass and audit
+log (MT-7), the refusal codes, the red-team corpus, and the remaining work (MT-8
+security review, ongoing) live in
 [`multitenant_prd.md`](./multitenant_prd.md).
 
 ---
@@ -1948,7 +1955,9 @@ corpora). The plan, research and baseline are in
 
 ## 13. Packaging & deployment
 
-The Arango Platform deployment (via ServiceMaker → Container Manager) ships the
+The Arango Platform deployment (a flat tarball from `scripts/package-byoc.sh`,
+released with `arango-byoc-deploy` to the Container Manager; see
+[`byoc-deployment.md`](./byoc-deployment.md)) ships the
 FastAPI service together with the Cypher Workbench, matching every other BYOC
 service in the estate: advertising a UI (`has_ui`) is what makes the platform
 present a service as an app rather than a bare endpoint. A headless variant —
@@ -2056,11 +2065,10 @@ React + TypeScript + Vite + CodeMirror 6 + Cytoscape.js + Tailwind (UI).
 | FastAPI service (connection/translate/NL/schema/mapping/corrections/tools) | **Done** |
 | Cypher Workbench UI (chat-first redesign, schema graph, results, history, learning) | **Done** (debug/demo scope) |
 | Neo4j cross-validation (Movies 20/20, Northwind 14/14) | **Done** (34/34 re-verified 2026-08-06) |
-| LDBC SNB benchmark (§12.1) | **Correctness done, performance in progress.** Phase 0 (WP-31 to WP-34) and Phase 1 (WP-35 to WP-42) are complete, and milestones M2 and M3 were achieved on 2026-10-29: every operation in subset matches the Neo4j oracle on PG and LPG, with no `translates_wrong` cell. The live mapping diff (LDBC-2) and the benchmark runner with its nightly workflow (LDBC-6, WP-43) are done. Open: SF1 data and the SF0.1 and SF1 performance runs on the dedicated VM (LDBC-8; SF0.1 is generated with Datagen, §12.1), the optimisation loop (WP-44), then the hybrid layout. Current figures are in `tests/ldbc/execution_ledger.tsv` and `translation_ledger.tsv`; they are intentionally not inlined here |
-| Multi-tenant Layers 1, 2, 4, 5, 6 | **Done** |
-| Multi-tenant Layer 3 (Cypher AST injection) route wiring | **Partial** (core done) |
+| LDBC SNB benchmark (§12.1) | **Correctness done, performance in progress.** Phase 0 (WP-31 to WP-34) and Phase 1 (WP-35 to WP-42) are complete, and milestones M2 and M3 were achieved on 2026-10-29: every operation in subset matches the Neo4j oracle on PG and LPG, with no `translates_wrong` cell. The live mapping diff (LDBC-2) and the benchmark runner (LDBC-6, WP-43; timed runs on the benchmark VM only, decision 11) are done, and SF0.1 is generated with LDBC Datagen and checked by content digest (#81). Open: SF1 data and the SF0.1 and SF1 performance runs on the dedicated VM (LDBC-8), the optimisation loop (WP-44), then the hybrid layout. Current figures are in `tests/ldbc/execution_ledger.tsv` and `translation_ledger.tsv`; they are intentionally not inlined here |
+| Multi-tenant Layers 1–6, plan-shape cache (MT-6), admin bypass + audit (MT-7) | **Done**; MT-8 security review ongoing |
 | Multi-tenant Layer 0 (storage) | **Partial** |
-| openCypher TCK | Dry-run and live-execution passability tracked per scenario in [`tests/tck/conformance_ledger.tsv`](../tests/tck/conformance_ledger.tsv); current rates in [`tests/tck/COVERAGE_REPORT.md`](../tests/tck/COVERAGE_REPORT.md) (figures intentionally not inlined — they drift) |
+| openCypher TCK | Live-execution outcome per scenario in [`tests/tck/execution_ledger.tsv`](../tests/tck/execution_ledger.tsv) (the headline figure), dry-run translatability in [`tests/tck/conformance_ledger.tsv`](../tests/tck/conformance_ledger.tsv); what is left in [`cypher_tck_conformance_plan.md`](./cypher_tck_conformance_plan.md) (figures intentionally not inlined — they drift) |
 
 ---
 
@@ -2069,22 +2077,19 @@ React + TypeScript + Vite + CodeMirror 6 + Cytoscape.js + Tailwind (UI).
 | Version | Focus |
 | --- | --- |
 | **v0.1** ✅ | Core read-only transpiler; mapping; extensions; service; UI; golden + integration tests |
-| **v0.2** | Write-clause + aggregation completeness; live-DB mapping; CLI; TCK Match ≥ 40% |
-| **v0.3** | Language breadth (full OPTIONAL MATCH, EXISTS, named paths); OWL round-trip; index-aware mapping; NL pipeline; UI completeness; TCK ≥ 25% |
-| **v0.4+** | Translation-only TCK ≥ 60% Full (**target met** — see `COVERAGE_REPORT.md` for the current rate); improve execution-grounded compatibility, temporal/procedure support, and optimization (filter pushdown, translation caching, relationship uniqueness) |
-| **Multi-tenant** | MT-3b route wiring, MT-6 plan-shape LRU, MT-7 admin bypass + audit, MT-8 red-team |
+| **v0.2** ✅ | Write-clause + aggregation completeness; live-DB mapping; CLI; TCK Match ≥ 40% |
+| **v0.3** ✅ | Language breadth (full OPTIONAL MATCH, EXISTS, named paths); OWL round-trip; index-aware mapping; NL pipeline; UI completeness; TCK ≥ 25% |
+| **v0.4+** | Translation-only TCK ≥ 60% Full (**target met** — see `execution_ledger.tsv` for the current rate); improve execution-grounded compatibility, temporal/procedure support, and optimization (filter pushdown, translation caching, relationship uniqueness) |
+| **Multi-tenant** | MT-8 red-team corpus and security review (ongoing); MT-0 to MT-7 done |
 | **Compiler architecture** | Normalized AST / logical plan; retain and broaden the implemented leading-`WITH`/`UNWIND` computational pipeline support |
 
 ---
 
 ## 16. Open questions
 
-**Transpiler / coverage.** A write that reads what the same query wrote needs a
-multi-statement/transaction execution model (the single-`AqlQuery` output can't
-represent it) — adopt one, or keep failing closed? *(2026-10-28: CREATE
-pipelines and DELETEs write each collection once after reading everything, so
-the LDBC writes need no such model; the question stays open for writes that
-read their own writes.)* Should the leading-`MATCH`
+**Transpiler / coverage.** *(Resolved: a write that reads what the same query
+wrote runs as a multi-statement plan in one stream transaction, WP-6, §8.3.1;
+the per-row MERGE step listed there under known gaps remains.)* Should the leading-`MATCH`
 constraint be relaxed (large TCK lever, non-trivial grammar/renderer work)?
 Index-hint emission from `PropertyInfo.indexed` — when? *(Decided 2026-10-26:
 label hierarchies are modeled in arango-query-core. Stage 1 is an LPG
