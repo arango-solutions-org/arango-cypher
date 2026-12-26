@@ -1,11 +1,15 @@
 # Disjoint SmartGraph Multi-Tenancy — PRD + Implementation Plan
 Date: 2026-04-21  
-Last updated: 2026-07-05  
+Last updated: 2026-12-26  
 Status: **Draft — Phase 1 (MT-0 / MT-1 / MT-5) shipped in Wave 7; Phase 2 (MT-2 / MT-3a / MT-4) shipped in Wave 8 (2026-05-27, PR #30); MT-3b (Layer 3 service-route wiring) + MT-6 (Layer 5 plan-shape LRU) + MT-7 (admin cross-tenant bypass + audit stream) shipped 2026-07-05.** All of Phase 3 is complete; only MT-8 (ongoing security review / red-team corpus) remains. Standalone document; to be merged into `python_prd.md` — see §Merge notes.
 
 ### Changelog
 | Date | Changes |
 |------|---------|
+| 2026-12-26 | **Docs consistency pass.** Layer 4 row in the layer table now reads Done (it already did in §11). §7.4 and §8.5 give the shipped functions; §8.7 lists the refusal codes; §12.2 names the live suites that exist; §12.4 marks the benchmark script as planned. `safe_execute` is cited from the arango-query-core package. |
+| 2026-12-25 | **Layer 5 plan checks (#143–#146, #149).** Layer 4 and Layer 5 read an already-scoped plan the same way (`expr_scopes_tenant` / `index_covers_tenant`). A traversal over edge collections is checked against every collection it may reach (`traversal_reachable_vertex_collections`, `tenant_plan_collections.py`). In a schema with tenant data, Layer 5 refuses reads by document id (`DOCUMENT_CALL`, `DYNAMIC_FUNCTION_CALL`, `USER_FUNCTION_CALL`) and collection-level calls (`COLLECTION_COUNT_CALL`, `COLLECTION_LIST_CALL`, `PREGEL_RESULT_CALL`; #149, released in v0.4.6). A plan-shape certification holds only for its own bind values: the cache key covers every bind except `@tenantId` (cache moved to `tenant_plan_cache.py`). |
+| 2026-12-13 | **MT-7 — an admin session needs a server-listed user.** `/connect` grants `isAdmin` only to a user listed in `ARANGO_CYPHER_ADMIN_USERS` (empty by default); otherwise 403 `admin_not_allowed`. |
+| 2026-11-23 | **Layer 5 reads index conditions and traversals as real plans give them.** An index condition is scoped branch by branch (`_condition_requires`); a traversal keeps to the tenant with a PRUNE and a FILTER (`traversal_confined_to_tenant`). Tenant checks in Layer 3 read a string literal's decoded value. |
 | 2026-07-05 | **MT-8 (start) — red-team corpus seeded.** `tests/test_redteam_tenant_corpus.py` is the single, extensible registry of known cross-tenant escape attempts that Layer 5 must refuse — organised by the PRD threat model (T1/T2/T4/T5/T7) with hand-crafted EXPLAIN plans, plus MT-7 privilege-escalation vectors (non-admin bypass, admin-without-reason) and an MT-6×MT-7 cache-poisoning guard (an admin bypass must never leave a certification a later non-admin call could reuse). Workflow: a new escape is added as a failing case here first, then closed in `tenant_plan_validator.py`. Also hardened test isolation: reloading `arango_cypher.service` now restores the full submodule tree (`tests/helpers/service_reload.py`), fixing a cross-file leak that let stale reloaded route modules dodge monkeypatching. |
 | 2026-07-05 | **MT-7 — admin cross-tenant bypass + audit stream.** `/execute` + `/execute-aql` accept `cross_tenant` + `bypass_reason` body fields. `_resolve_admin_bypass` gates at the trust boundary (403 `ADMIN_REQUIRED` for non-admins, 422 `BYPASS_REASON_REQUIRED` when no reason). An authorised bypass skips Layer 4 (avoids re-injecting a tenant predicate) and threads `admin_bypass`/`bypass_reason` through `safe_execute` into `validate_plan`, which skips the tenant-scope walk + bind-var gate while still enforcing structural EXPLAIN checks (`EXPLAIN_FAILED` / `EXPLAIN_MALFORMED`), and emits `ADMIN_CROSS_TENANT_BYPASS` to the dedicated `arango_cypher.tenant_audit` logger. `is_admin` is re-checked at Layer 5 as defence in depth; the plan-shape cache is skipped for bypass calls. Tests: `tests/test_tenant_admin_bypass.py` + `/execute-aql` gating in `tests/test_session_tenant_binding.py`. |
 | 2026-07-05 | **MT-6 — Layer 5 plan-shape certification LRU.** `arango_cypher/tenant_plan_validator.py` gains `_PlanCertificationCache`: `validate_plan` now memoises structural PASSes keyed by `sha256(aql + schema-fingerprint)`, so a repeat of the same `(aql, schema)` shape skips the EXPLAIN round-trip + plan walk. Safe because the EXPLAIN sentinel makes the plan shape tenant-value-independent, the key fingerprints every schema input the walker reads (so a schema change auto-invalidates), only structural passes are cached, and the per-call bind-var gate (`NO_SESSION_TENANT` / `TENANT_BIND_MISMATCH`) runs on every call incl. cache hits. Bounded thread-safe LRU (`TENANT_PLAN_CACHE_SIZE`, `TENANT_PLAN_CACHE_TTL_SECONDS`); `plan_cache_stats()` / `reset_plan_cache()` for observability + tests. Every pass still logs the plan digest with a `cache=hit|miss` marker. Tests: `tests/test_tenant_plan_cache.py`. |
@@ -32,9 +36,9 @@ This PRD specifies a six-layer defense-in-depth architecture that makes cross-te
 | 1 | Session | Server-bound `@tenantId`, injected from authenticated session; never trusted from the request body | **Done** (Wave 7, MT-1) — `POST /connect` validates and stores tenant; body tenant ignored in tenant-user mode |
 | 2 | LLM | Manifest-aware prompt + few-shot + regex postcheck + retry | **Done** (Wave 4r, 2026-04-20) |
 | 3 | Cypher AST | Algorithmic tenant-predicate injection on the parsed Cypher, before transpilation | **Done** — core MT-3a (Wave 8, PR #30); service-route wiring MT-3b (2026-07-05) via `apply_layer3_rewrite` in `/nl2cypher` |
-| 4 | AQL AST | Tenant-predicate injection on the transpiled AQL; covers the NL→AQL direct path and `/execute-aql` | Not implemented (MT-4, Wave 8) |
+| 4 | AQL AST | Tenant-predicate injection on the transpiled AQL; covers the NL→AQL direct path and `/execute-aql` | **Done** (Wave 8, MT-4, PR #30) — `tenant_ast_aql.py`; wired via `apply_layer4_rewrite` |
 | 5 | Pre-execute | EXPLAIN-plan validator that refuses any plan scanning a tenant-scoped collection without a bind-var tenant predicate | **Done** (Wave 7, MT-5) — `tenant_plan_validator.py`; wired on `/execute`, `/execute-aql`, `/aql-profile` |
-| 6 | Execute | `db.aql.execute(query, bind_vars={**client, "tenantId": session.tenant_id})` (session value wins) | **Done** (Wave 7, MT-5) — `safe_execute` in `arango_query_core/exec.py` + service adapter |
+| 6 | Execute | `db.aql.execute(query, bind_vars={**client, "tenantId": session.tenant_id})` (session value wins) | **Done** (Wave 7, MT-5) — `safe_execute` in the arango-query-core package (`arango_query_core.exec`) + service adapter |
 
 **Key decisions:**
 
@@ -475,12 +479,12 @@ FOR p IN Product
 
 ### 7.4 Module layout
 
-New module `arango_cypher/tenant_ast_aql.py`:
+Module `arango_cypher/tenant_ast_aql.py`:
 
-- `inject_tenant_scope(aql: str, manifest: TenantScopeManifest, tenant_id: str, tenant_key: str) -> str`
-- Parses AQL via ArangoDB's own parser (round-trip through `db._conn.post("/_api/query", {...}, validate=True)` if no local parser is available) or, preferably, a local AQL AST library. The transpiler already generates structured AQL; the pass operates on that structured form rather than re-parsing.
+- `inject_tenant_scope(*, db, aql, bind_vars, manifest, sharding_profile, tenant_id, tenant_key, plan_override=None, collection_to_entity=None) -> (aql, bind_vars, changes)`
+- Reads the plan from ArangoDB's EXPLAIN (no local AQL parser) and edits the AQL source at the textual site of each `FOR` / traversal the plan reports; a site it cannot find raises `REWRITE_SITE_NOT_FOUND` (§8.7).
 
-Integration point: invoked in `service.translate_endpoint` after the Cypher→AQL transpile and for every request that hits `/execute-aql`.
+Integration point: `apply_layer4_rewrite` (`arango_cypher/service/safe_exec.py`), called from `/translate`, `/execute`, `/execute-aql`, `/aql-profile` and `/nl2aql`.
 
 ### 7.5 Relationship to Layer 3
 
@@ -534,7 +538,7 @@ def validate(aql: str, bind_vars: dict, session) -> None:
     # Success. Query is safe to execute under this session.
 ```
 
-`_node_has_tenant_predicate` walks the plan to find `FILTER` / `IndexRangeNode` / `CalculationNode` children whose condition references the node's output variable and compares it to `@tenantId` (the bind-var form — literal predicates do not count and are rejected separately).
+The pseudocode above is the original design sketch; the shipped walker is a class in `tenant_plan_validator.py` (§8.5). Its scan check walks the plan to find `FILTER` / `IndexRangeNode` / `CalculationNode` children whose condition references the node's output variable and compares it to `@tenantId` (the bind-var form — literal predicates do not count and are rejected separately).
 
 `index_covers_tenant` inspects `node["condition"]` looking for equality on the smartGraphAttribute keyed against `@tenantId`. ArangoDB gives that condition as an OR of AND branches, and every branch must carry the equality (one conjunct of an AND is enough; a `NOT` carries nothing). The `_key == @tenantKey` check for a tenant-root index reads the condition the same way (`_condition_requires`). When the optimizer picks an index on another attribute, the tenant equality is the filter it fuses into the IndexNode instead; that filter (or a calculation) is read as for a scan, through AND only (`expr_scopes_tenant`). Layer 4 decides whether a site is already scoped with these same two functions, so a second pass over its own output adds nothing.
 
@@ -555,12 +559,13 @@ Some reads touch no collection the walk can check: `DOCUMENT()` returns any docu
 
 ### 8.5 Module layout
 
-New module `arango_cypher/tenant_plan_validator.py`:
+Module `arango_cypher/tenant_plan_validator.py`:
 
-- `validate_plan(aql, bind_vars, manifest, session) -> None`
-- `_node_has_tenant_predicate(...)`, `_index_covers_tenant(...)`, `_traversal_constrained_to_tenant(...)`.
+- `validate_plan(*, db, aql, bind_vars, manifest, sharding_profile, collection_to_entity, session, plan_override, admin_bypass, bypass_reason) -> None`, raising `TenantScopeViolation`.
+- Shared predicates, also used by Layer 4: `expr_scopes_tenant`, `index_covers_tenant`, `traversal_confined_to_tenant`.
+- Helpers in sibling modules: `tenant_plan_functions.py` (`find_refused_call`), `tenant_plan_collections.py` (`traversal_reachable_vertex_collections`), `tenant_plan_cache.py` (MT-6).
 
-Integration point: every `aql.execute` call site wraps through a single helper `safe_execute(aql, bind_vars, session)` that runs the validator first.
+Integration point: every execute goes through `safe_execute` (arango-query-core) via the service adapter in `arango_cypher/service/safe_exec.py`, which runs the validator first.
 
 ### 8.6 Tests
 
@@ -578,6 +583,28 @@ The key test suite — more important than any other part of this PRD — lives 
 - Every accept case is also exercised with a deliberately-wrong session tenant to confirm the bind-var check dominates.
 
 The validator's correctness is defined by these tests; any ambiguity in the pipeline is pushed into "is the test expressing the right intent?" rather than "does the validator have the right heuristic?"
+
+### 8.7 Refusal codes
+
+Each refusal is a `TenantScopeViolation` (Layer 5) or `AqlRewriteError` (Layer 4) carrying one of these codes. The service answers HTTP 403 for a Layer 5 code and for Layer 4's `UNCONSTRAINED_COLLECTION_ACCESS`; Layer 4's other codes are 422 (`aql_rewrite_failed`), and an `EXPLAIN_FAILED` caused by invalid AQL or a missing collection is reported as that database error, not as a tenant refusal.
+
+| Layer | Code | Refused when |
+| --- | --- | --- |
+| 5 | `EXPLAIN_FAILED` / `EXPLAIN_MALFORMED` | EXPLAIN errors, or returns no usable plan |
+| 5 | `NO_TENANT_MANIFEST` | no tenant-scope manifest to check against |
+| 5 | `NO_SESSION_TENANT` | the query touches tenant data and the session has no tenant |
+| 5 | `TENANT_BIND_MISMATCH` | `@tenantId` differs from the session tenant |
+| 5 | `UNCONSTRAINED_COLLECTION_SCAN` | a tenant-scoped collection is scanned without an `@tenantId` predicate |
+| 5 | `LITERAL_TENANT_PREDICATE` | the tenant predicate is a literal, not the bind parameter |
+| 5 | `TENANT_ROOT_UNCONSTRAINED` | the tenant-root collection is read without `_key == @tenantKey` |
+| 5 | `INDEX_MISSING_TENANT_PREDICATE` | an index scan whose condition (or fused filter) does not require the tenant |
+| 5 | `UNCONSTRAINED_TRAVERSAL` | a traversal that is not confined to the tenant (§8.2) |
+| 5 | `DOCUMENT_CALL`, `DYNAMIC_FUNCTION_CALL`, `USER_FUNCTION_CALL`, `COLLECTION_COUNT_CALL`, `COLLECTION_LIST_CALL`, `PREGEL_RESULT_CALL` | the call is in the plan and the schema has tenant data (§8.2) |
+| 4 | `UNCONSTRAINED_COLLECTION_ACCESS` | Layer 4 cannot determine a tenant predicate for a tenant-scoped collection |
+| 4 | `UNCONSTRAINED_TRAVERSAL` | the traversal's tenant-scoped vertex collections do not share one tenant field |
+| 4 | `REWRITE_SITE_NOT_FOUND` | the plan names a `FOR` the AQL source has no matching site for |
+
+The admin-bypass and session codes at the HTTP boundary (`ADMIN_REQUIRED`, `BYPASS_REASON_REQUIRED`, `admin_not_allowed`) are in §11 (MT-7).
 
 ---
 
@@ -624,7 +651,7 @@ Admin users never issue ad-hoc NL queries against the cross-tenant dataset throu
 | **MT-2** | Guardrail hardening: reject literal tenant predicates in LLM output | **Done** (Wave 8 Phase 2, 2026-05-27, PR #30) — `arango_cypher/nl2cypher/tenant_guardrail.py` rejects denormalised tenant predicates with literal RHS; new `LITERAL_TENANT_PREDICATE` violation code; only `@tenantId` / `@tenantKey` bind references prove scope; fails closed when `manifest.known_tenant_keys` is unset. A literal is compared by its value, escapes decoded as the translator decodes them (`tenant_ast_common.cypher_literal_value`), here and in the MT-3 rewriter. | ~300 LOC + 12 tests |
 | **MT-3** | Cypher AST tenant injection pass | **Done** — core **MT-3a** (Wave 8 Phase 2, 2026-05-27, PR #30): `arango_cypher/nl2cypher/tenant_ast_cypher.py` rewriter with property-map / WHERE / UNWIND injection contracts pinned by tests. Service wiring **MT-3b** (2026-07-05): `apply_layer3_rewrite` (`arango_cypher/service/safe_exec.py`) invoked from `POST /nl2cypher` — rewrites tenant-scoped node patterns to `$tenantId`/`$tenantKey` binds, surfaces `tenantRewrites`, refuses literal/unknown-label with HTTP 403, falls back on `TenantScopeRewriteIncomplete` (Layer 5 enforces). `parse_cypher` exposes `ParseResult.normalized` for offset-faithful rewriting. | ~1300 LOC + 28 tests (core) + ~90 LOC + 10 tests (wiring) |
 | **MT-4** | AQL AST tenant injection pass | **Done** (Wave 8 Phase 2, 2026-05-27, PR #30) — `arango_cypher/tenant_ast_aql.py` plan-node walker (EnumerateCollection, Index, Traversal, Subquery) wired into `/translate`, `/execute`, `/execute-aql`, `/aql-profile`, `/nl2aql` via `arango_cypher/service/safe_exec.py`. | ~1100 LOC + 31 tests |
-| **MT-5** | EXPLAIN-plan validator + `safe_execute` wrapper | **Done** (Wave 7) — Layer 5 validator (`arango_cypher/tenant_plan_validator.py`) walks EXPLAIN nodes (EnumerateCollection / Index / Traversal / Subquery), rejects unconstrained scans + literal tenant predicates, and logs every pass/refusal with AQL+plan digests. Layer 6 `safe_execute` (`arango_query_core/exec.py`) + service adapter (`arango_cypher/service/safe_exec.py`) overrides client bind vars with session tenant before validation; wired into `/execute`, `/execute-aql`, `/aql-profile` and surfaces violations as HTTP 403. | ~700 LOC + 32 tests |
+| **MT-5** | EXPLAIN-plan validator + `safe_execute` wrapper | **Done** (Wave 7) — Layer 5 validator (`arango_cypher/tenant_plan_validator.py`) walks EXPLAIN nodes (EnumerateCollection / Index / Traversal / Subquery), rejects unconstrained scans + literal tenant predicates, and logs every pass/refusal with AQL+plan digests. Layer 6 `safe_execute` (`arango_query_core.exec`, arango-query-core package) + service adapter (`arango_cypher/service/safe_exec.py`) overrides client bind vars with session tenant before validation; wired into `/execute`, `/execute-aql`, `/aql-profile` and surfaces violations as HTTP 403. | ~700 LOC + 32 tests |
 | **MT-6** | Plan-shape LRU for Layer 5 performance | **Done** (2026-07-05) — `PlanCertificationCache` in `arango_cypher/tenant_plan_cache.py` memoises structural PASSes keyed by `sha256(aql + binds + schema-fingerprint)` (`plan_cache_key`: every bind value except `@tenantId`'s, which Layer 5 EXPLAINs as a sentinel; manifest roles/denorm/tenant_entity + sharding profile + collection→entity map). Binds that are not JSON are not cached. A hit skips the EXPLAIN + plan walk but **still** runs the per-call bind-var gate (`NO_SESSION_TENANT` / `TENANT_BIND_MISMATCH`) and logs `TENANT_SCOPE_OK … cache=hit`. Only passes are cached (never violations or transient EXPLAIN errors); schema change → new key → auto-invalidation; thread-safe bounded LRU with `TENANT_PLAN_CACHE_SIZE` (0 disables) + optional `TENANT_PLAN_CACHE_TTL_SECONDS`. `plan_cache_stats()` exposes hit-rate. | ~200 LOC + 15 tests |
 | **MT-7** | Admin bypass + audit log stream | **Done** (2026-07-05) — `cross_tenant` + `bypass_reason` body fields on `/execute` + `/execute-aql`; `_resolve_admin_bypass` (routes/cypher.py) refuses non-admins (403 `ADMIN_REQUIRED`) and reason-less requests (422 `BYPASS_REASON_REQUIRED`). An admin session is one whose `/connect` asked for `isAdmin` as a user the server lists in `ARANGO_CYPHER_ADMIN_USERS` (empty by default); otherwise `/connect` answers 403 `admin_not_allowed` and opens no session. An authorised bypass skips Layer 4 (no tenant re-injection) and passes `admin_bypass`/`bypass_reason` through `safe_execute` → `validate_plan`, which skips the tenant-scope walk + bind gate (structural EXPLAIN checks still enforced) and logs `ADMIN_CROSS_TENANT_BYPASS` to the dedicated `arango_cypher.tenant_audit` stream. `is_admin` is re-checked at Layer 5 (defence in depth); per-session compute rate-limit already applies. Tests: `tests/test_tenant_admin_bypass.py` + route gating in `tests/test_session_tenant_binding.py`. | ~180 LOC + 12 tests |
 | **MT-8** | Security review + red-team corpus | **In progress** (2026-07-05) — red-team corpus seeded at `tests/test_redteam_tenant_corpus.py`: an extensible registry of cross-tenant escape attempts (T1 underconstraint, T2 injection incl. `OR`-smuggling / fused-inline-literal / tenant-root / index-without-predicate, T4 traversal, T5 subquery-hidden scan, T7 bind-var override + no-session-tenant) that Layer 5 must refuse, plus MT-7 privilege-escalation cases (non-admin / reason-less bypass) and an MT-6×MT-7 cache-poisoning guard (an admin bypass must not certify a shape for later non-admin reuse). New escapes are added here first, then closed in `tenant_plan_validator.py`. | Ongoing |
@@ -646,11 +673,16 @@ Each module ships with a full unit suite mirrored on the existing `tests/test_nl
 
 ### 12.2 Integration
 
-- `tests/integration/test_multitenant_crossvalidate.py`: seeds a two-tenant disjoint-SmartGraph fixture with one satellite collection, runs the full NL corpus as tenant A, asserts zero rows returned belong to tenant B — for every query, including ones specifically designed to try to leak.
-- `tests/integration/test_multitenant_direct_aql.py`: same, but via `/execute-aql`, exercising the Layer 4 + Layer 5 path independently.
-- `tests/integration/test_multitenant_admin.py`: admin session with `?cross_tenant=1` returns rows from both tenants; without the flag, gets the same refusal as a tenant user.
+Live suites against a real ArangoDB, each gated on `RUN_INTEGRATION=1` like the rest of `tests/integration/`:
 
-All integration suites gated behind `RUN_INTEGRATION=1 RUN_MULTITENANT=1`.
+- `test_tenant_rewrite_live.py` — Layer 4 rewrites, then Layer 5 accepts, on real plans.
+- `test_tenant_plan_index_live.py` — index conditions and fused filters as real plans give them.
+- `test_tenant_traversal_live.py` — traversals: PRUNE + FILTER, traversals over edge collections, a start in global data.
+- `test_tenant_document_live.py` — reads by document id and dynamic / user function calls.
+- `test_tenant_collection_calls_live.py` — collection-level calls.
+- `test_tenant_plan_cache_live.py` — plan-shape certification per bind values.
+
+Planned, not yet written: a two-tenant disjoint-SmartGraph fixture that runs the full NL corpus as tenant A and asserts no row belongs to tenant B, the same over `/execute-aql`, and an admin `cross_tenant` (body field, §10) run that returns both tenants' rows.
 
 ### 12.3 Red-team corpus
 
@@ -671,7 +703,7 @@ Seed entries (to be built out):
 
 ### 12.4 Performance
 
-EXPLAIN gate adds a round-trip per execute. Baseline budget: P95 ≤ 30 ms for the validator's own work (plan fetch + walk), measured via `scripts/benchmark_tenant_validator.py`. Plan-shape LRU hit-rate reported alongside; target ≥ 80 % on steady-state workloads.
+EXPLAIN gate adds a round-trip per execute. Baseline budget: P95 ≤ 30 ms for the validator's own work (plan fetch + walk), to be measured by a planned `scripts/benchmark_tenant_validator.py` (not yet written). Plan-shape LRU hit-rate reported alongside; target ≥ 80 % on steady-state workloads.
 
 ---
 
