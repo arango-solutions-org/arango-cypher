@@ -40,11 +40,14 @@ export default function GraphSelector({
   }, [open]);
 
   useEffect(() => {
-    if (open) {
-      setFilter("");
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
+    if (open) requestAnimationFrame(() => inputRef.current?.focus());
   }, [open]);
+
+  // Each opening starts with an empty search.
+  const toggleOpen = () => {
+    if (!open) setFilter("");
+    setOpen(!open);
+  };
 
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -70,7 +73,7 @@ export default function GraphSelector({
   return (
     <div ref={rootRef} className="relative shrink-0">
       <button
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggleOpen}
         className={`flex items-center gap-1.5 px-2 py-0.5 text-xs rounded border transition-colors ${pillClass}`}
         title={tooltip}
       >
