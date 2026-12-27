@@ -7,7 +7,12 @@ import {
   reportNote,
   RESULT_ROW_LIMIT,
   apiBaseFor,
+  deleteAllCorrections,
+  deleteCorrection,
   examplesForGraph,
+  listCorrections,
+  saveCorrection,
+  translateCypher,
   executeAql,
   executeCypher,
   forceReacquireSchema,
@@ -360,5 +365,42 @@ describe("watchSchemaRecheck", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("corrections belong to the session's user", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stubFetch(body: unknown) {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
+    vi.stubGlobal("window", { location: { pathname: "/" } });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  function sentHeaders(fetchMock: ReturnType<typeof stubFetch>, call = 0): Record<string, string> {
+    return (fetchMock.mock.calls[call][1]?.headers ?? {}) as Record<string, string>;
+  }
+
+  it("sends the session on every corrections call", async () => {
+    const fetchMock = stubFetch({ id: 1, status: "saved", corrections: [], count: 0 });
+    await saveCorrection({ cypher: "MATCH (n) RETURN n", mapping: {}, original_aql: "a", corrected_aql: "b" }, "tok");
+    await listCorrections("tok");
+    await deleteCorrection(7, "tok");
+    await deleteAllCorrections("tok");
+    for (let call = 0; call < 4; call++) {
+      expect(sentHeaders(fetchMock, call)["X-Arango-Session"]).toBe("tok");
+    }
+    expect(String(fetchMock.mock.calls[2][0])).toMatch(/\/corrections\/7$/);
+  });
+
+  it("sends the session to /translate only when connected", async () => {
+    const fetchMock = stubFetch({ aql: "", bind_vars: {}, warnings: [] });
+    await translateCypher({ cypher: "MATCH (n) RETURN n", mapping: {} }, "tok");
+    await translateCypher({ cypher: "MATCH (n) RETURN n", mapping: {} }, null);
+    expect(sentHeaders(fetchMock, 0)["X-Arango-Session"]).toBe("tok");
+    expect(sentHeaders(fetchMock, 1)["X-Arango-Session"]).toBeUndefined();
   });
 });

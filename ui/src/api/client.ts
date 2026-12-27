@@ -330,12 +330,16 @@ export async function disconnect(token: string): Promise<void> {
   });
 }
 
+// The session token, when connected, lets /translate apply the caller's own
+// learned corrections; without one it returns the transpiled AQL.
 export async function translateCypher(
   req: TranslateRequest,
+  token?: string | null,
 ): Promise<TranslateResponse> {
   return request("/translate", {
     method: "POST",
     body: JSON.stringify(req),
+    headers: token ? authHeaders(token) : undefined,
   });
 }
 
@@ -1076,28 +1080,37 @@ export interface CorrectionRecord {
   note: string;
 }
 
-export async function saveCorrection(body: {
-  cypher: string;
-  mapping: Record<string, unknown>;
-  database?: string;
-  original_aql: string;
-  corrected_aql: string;
-  bind_vars?: Record<string, unknown>;
-  note?: string;
-}): Promise<{ id: number; status: string }> {
-  return request("/corrections", { method: "POST", body: JSON.stringify(body) });
+// Corrections belong to the user who saved them: every call sends the session.
+export async function saveCorrection(
+  body: {
+    cypher: string;
+    mapping: Record<string, unknown>;
+    database?: string;
+    original_aql: string;
+    corrected_aql: string;
+    bind_vars?: Record<string, unknown>;
+    note?: string;
+  },
+  token: string,
+): Promise<{ id: number; status: string }> {
+  return request("/corrections", {
+    method: "POST",
+    body: JSON.stringify(body),
+    headers: authHeaders(token),
+  });
 }
 
 export async function listCorrections(
+  token: string,
   limit = 100,
 ): Promise<{ corrections: CorrectionRecord[] }> {
-  return request(`/corrections?limit=${limit}`);
+  return request(`/corrections?limit=${limit}`, { headers: authHeaders(token) });
 }
 
-export async function deleteCorrection(id: number): Promise<{ status: string }> {
-  return request(`/corrections/${id}`, { method: "DELETE" });
+export async function deleteCorrection(id: number, token: string): Promise<{ status: string }> {
+  return request(`/corrections/${id}`, { method: "DELETE", headers: authHeaders(token) });
 }
 
-export async function deleteAllCorrections(): Promise<{ status: string; count: number }> {
-  return request("/corrections", { method: "DELETE" });
+export async function deleteAllCorrections(token: string): Promise<{ status: string; count: number }> {
+  return request("/corrections", { method: "DELETE", headers: authHeaders(token) });
 }

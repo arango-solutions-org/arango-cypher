@@ -441,7 +441,7 @@ export default function App() {
     setAqlFallbackCypher(null);
     dispatch({ type: "TRANSLATE_START" });
     try {
-      const resp = await translateCypher(makeRequest());
+      const resp = await translateCypher(makeRequest(), state.connection.token);
       dispatch({
         type: "TRANSLATE_SUCCESS",
         aql: resp.aql,
@@ -465,7 +465,7 @@ export default function App() {
       handleMaybeAuthError(err);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dispatch, autoRun, handleMaybeAuthError]);
+  }, [dispatch, autoRun, handleMaybeAuthError, state.connection.token]);
 
   const handleExecute = useCallback(async () => {
     if (!state.connection.token) return;
@@ -1309,17 +1309,25 @@ export default function App() {
 
   const handleLearn = useCallback(async () => {
     if (!aqlModified || !editedAqlRef.current.trim()) return;
+    const token = state.connection.token;
+    if (!token) {
+      setLearnInfo("Connect to a database to save a correction");
+      return;
+    }
     setLearnSaving(true);
     setLearnInfo("");
     try {
-      await saveCorrection({
-        cypher: cypherRef.current,
-        mapping: mappingRef.current,
-        database: state.connection.database || "",
-        original_aql: state.aql,
-        corrected_aql: editedAqlRef.current,
-        bind_vars: state.bindVars,
-      });
+      await saveCorrection(
+        {
+          cypher: cypherRef.current,
+          mapping: mappingRef.current,
+          database: state.connection.database || "",
+          original_aql: state.aql,
+          corrected_aql: editedAqlRef.current,
+          bind_vars: state.bindVars,
+        },
+        token,
+      );
       setLearnInfo("Saved");
       setAqlModified(false);
     } catch (err) {
@@ -1327,21 +1335,28 @@ export default function App() {
     } finally {
       setLearnSaving(false);
     }
-  }, [aqlModified, state.aql, state.bindVars, state.connection.database]);
+  }, [aqlModified, state.aql, state.bindVars, state.connection.database, state.connection.token]);
 
   const loadCorrections = useCallback(async () => {
+    const token = state.connection.token;
+    if (!token) {
+      setCorrections([]);
+      return;
+    }
     try {
-      const resp = await listCorrections();
+      const resp = await listCorrections(token);
       setCorrections(resp.corrections);
     } catch { /* ignore */ }
-  }, []);
+  }, [state.connection.token]);
 
   const handleDeleteCorrection = useCallback(async (id: number) => {
+    const token = state.connection.token;
+    if (!token) return;
     try {
-      await deleteCorrection(id);
+      await deleteCorrection(id, token);
       setCorrections((prev) => prev.filter((c) => c.id !== id));
     } catch { /* ignore */ }
-  }, []);
+  }, [state.connection.token]);
 
   const handleJumpToLine = useCallback((line: number) => {
     const view = cypherViewRef.current;

@@ -43,6 +43,7 @@ from ..security import (
     _Session,
     _translate_errors,
 )
+from .corrections import correction_owner
 
 
 def _rejected_by_database(v: TenantScopeViolation) -> Any | None:
@@ -322,7 +323,7 @@ def translate_endpoint(
         ) from e
     elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
 
-    correction = _corrections.lookup(req.cypher, req.mapping)
+    correction = _corrections.lookup(req.cypher, req.mapping, owner=correction_owner(session))
     if correction:
         log_endpoint_timing(
             "/translate",
@@ -492,7 +493,7 @@ def execute_endpoint(
         )
     transpiled = plan.steps[0].query
 
-    correction = _corrections.lookup(req.cypher, req.mapping)
+    correction = _corrections.lookup(req.cypher, req.mapping, owner=correction_owner(session))
     run_aql = correction.corrected_aql if correction else transpiled.aql
     run_bind = (correction.bind_vars or transpiled.bind_vars) if correction else transpiled.bind_vars
     warnings = list(transpiled.warnings or [])

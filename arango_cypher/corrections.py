@@ -4,6 +4,13 @@ Stores user-corrected AQL alongside the original Cypher query and mapping
 fingerprint. When a matching correction exists for a given Cypher + mapping
 pair, the corrected AQL is returned instead of the transpiled output.
 
+Each correction belongs to the user who saved it: its ``owner`` is the
+server, user and database of that user's session
+(:func:`arango_cypher.schema_acquire.schema_scope_key`). Lookups, listings
+and deletes see only the caller's own, so AQL one user saved never runs in
+another user's request. Rows from before owners were recorded have none;
+they are dropped when the store opens.
+
 Storage: SQLite file (default: ``corrections.db`` in the working directory).
 All data stays local — nothing is sent externally.
 """
@@ -11,6 +18,7 @@ All data stays local — nothing is sent externally.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -19,6 +27,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from arango_query_core import mapping_hash as _canonical_mapping_hash
+
+logger = logging.getLogger(__name__)
 
 _DB_PATH = os.getenv("CORRECTIONS_DB", "corrections.db")
 _lock = threading.Lock()
@@ -30,9 +40,11 @@ def _get_conn() -> sqlite3.Connection:
     if _conn is None:
         _conn = sqlite3.connect(_DB_PATH, check_same_thread=False)
         _conn.execute("PRAGMA journal_mode=WAL")
+        _drop_ownerless_table(_conn)
         _conn.execute("""
             CREATE TABLE IF NOT EXISTS aql_corrections (
                 id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner        TEXT    NOT NULL,
                 cypher       TEXT    NOT NULL,
                 mapping_hash TEXT    NOT NULL,
                 database     TEXT    NOT NULL DEFAULT '',
@@ -44,11 +56,52 @@ def _get_conn() -> sqlite3.Connection:
             )
         """)
         _conn.execute("""
-            CREATE INDEX IF NOT EXISTS idx_corrections_lookup
-            ON aql_corrections (cypher, mapping_hash)
+            CREATE INDEX IF NOT EXISTS idx_corrections_owner_lookup
+            ON aql_corrections (owner, cypher, mapping_hash)
         """)
         _conn.commit()
     return _conn
+
+
+def _drop_ownerless_table(conn: sqlite3.Connection) -> None:
+    """Drop a table written before corrections had owners. Its rows say
+    nothing about who saved them, so none may be applied for anyone."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(aql_corrections)")}
+    if not columns or "owner" in columns:
+        return
+    (count,) = conn.execute("SELECT COUNT(*) FROM aql_corrections").fetchone()
+    conn.execute("DROP INDEX IF EXISTS idx_corrections_lookup")
+    conn.execute("DROP TABLE aql_corrections")
+    conn.commit()
+    logger.warning(
+        "corrections store %s: dropped %d correction(s) saved before corrections recorded their owner; "
+        "each user saves their own again",
+        _DB_PATH,
+        count,
+    )
+
+
+def _require_owner(owner: str) -> str:
+    if not isinstance(owner, str) or not owner:
+        raise ValueError("a correction needs the owner's identity (server, user and database)")
+    return owner
+
+
+_COLUMNS = "id, cypher, mapping_hash, database, original_aql, corrected_aql, bind_vars, created_at, note"
+
+
+def _row_to_correction(row: tuple[Any, ...]) -> Correction:
+    return Correction(
+        id=row[0],
+        cypher=row[1],
+        mapping_hash=row[2],
+        database=row[3],
+        original_aql=row[4],
+        corrected_aql=row[5],
+        bind_vars=json.loads(row[6]),
+        created_at=row[7],
+        note=row[8],
+    )
 
 
 def _mapping_hash(mapping: dict[str, Any] | Any) -> str:
@@ -77,37 +130,28 @@ class Correction:
     note: str
 
 
-def lookup(cypher: str, mapping: dict[str, Any] | Any) -> Correction | None:
-    """Find the most recent correction for an exact Cypher + mapping match."""
+def lookup(cypher: str, mapping: dict[str, Any] | Any, *, owner: str) -> Correction | None:
+    """Find *owner*'s most recent correction for an exact Cypher + mapping
+    match. An empty *owner* (an unidentified caller) has none."""
+    if not owner:
+        return None
     mh = _mapping_hash(mapping)
     normalized = cypher.strip()
     with _lock:
         conn = _get_conn()
         row = conn.execute(
-            """SELECT id, cypher, mapping_hash, database, original_aql,
-                      corrected_aql, bind_vars, created_at, note
+            f"""SELECT {_COLUMNS}
                FROM aql_corrections
-               WHERE cypher = ? AND mapping_hash = ?
+               WHERE owner = ? AND cypher = ? AND mapping_hash = ?
                ORDER BY id DESC LIMIT 1""",
-            (normalized, mh),
+            (owner, normalized, mh),
         ).fetchone()
-    if row is None:
-        return None
-    return Correction(
-        id=row[0],
-        cypher=row[1],
-        mapping_hash=row[2],
-        database=row[3],
-        original_aql=row[4],
-        corrected_aql=row[5],
-        bind_vars=json.loads(row[6]),
-        created_at=row[7],
-        note=row[8],
-    )
+    return None if row is None else _row_to_correction(row)
 
 
 def save(
     *,
+    owner: str,
     cypher: str,
     mapping: dict[str, Any] | Any,
     database: str = "",
@@ -116,7 +160,11 @@ def save(
     bind_vars: dict[str, Any] | None = None,
     note: str = "",
 ) -> int:
-    """Save a correction. Returns the row id."""
+    """Save a correction for *owner*. Returns the row id.
+
+    Raises :class:`ValueError` when *owner* is empty.
+    """
+    _require_owner(owner)
     mh = _mapping_hash(mapping)
     normalized = cypher.strip()
     now = datetime.now(UTC).isoformat()
@@ -125,55 +173,49 @@ def save(
         conn = _get_conn()
         cur = conn.execute(
             """INSERT INTO aql_corrections
-               (cypher, mapping_hash, database, original_aql, corrected_aql,
+               (owner, cypher, mapping_hash, database, original_aql, corrected_aql,
                 bind_vars, created_at, note)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (normalized, mh, database, original_aql, corrected_aql, bv, now, note),
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (owner, normalized, mh, database, original_aql, corrected_aql, bv, now, note),
         )
         conn.commit()
         return cur.lastrowid  # type: ignore[return-value]
 
 
-def list_all(limit: int = 100) -> list[Correction]:
-    """List corrections, most recent first."""
+def list_all(limit: int = 100, *, owner: str) -> list[Correction]:
+    """List *owner*'s corrections, most recent first."""
+    if not owner:
+        return []
     with _lock:
         conn = _get_conn()
         rows = conn.execute(
-            """SELECT id, cypher, mapping_hash, database, original_aql,
-                      corrected_aql, bind_vars, created_at, note
+            f"""SELECT {_COLUMNS}
                FROM aql_corrections
+               WHERE owner = ?
                ORDER BY id DESC LIMIT ?""",
-            (limit,),
+            (owner, limit),
         ).fetchall()
-    return [
-        Correction(
-            id=r[0],
-            cypher=r[1],
-            mapping_hash=r[2],
-            database=r[3],
-            original_aql=r[4],
-            corrected_aql=r[5],
-            bind_vars=json.loads(r[6]),
-            created_at=r[7],
-            note=r[8],
-        )
-        for r in rows
-    ]
+    return [_row_to_correction(r) for r in rows]
 
 
-def delete(correction_id: int) -> bool:
-    """Delete a correction by id. Returns True if it existed."""
+def delete(correction_id: int, *, owner: str) -> bool:
+    """Delete one of *owner*'s corrections by id. Returns True if it
+    existed and was theirs."""
+    if not owner:
+        return False
     with _lock:
         conn = _get_conn()
-        cur = conn.execute("DELETE FROM aql_corrections WHERE id = ?", (correction_id,))
+        cur = conn.execute("DELETE FROM aql_corrections WHERE id = ? AND owner = ?", (correction_id, owner))
         conn.commit()
         return cur.rowcount > 0
 
 
-def delete_all() -> int:
-    """Delete all corrections. Returns count deleted."""
+def delete_all(*, owner: str) -> int:
+    """Delete all of *owner*'s corrections. Returns count deleted."""
+    if not owner:
+        return 0
     with _lock:
         conn = _get_conn()
-        cur = conn.execute("DELETE FROM aql_corrections")
+        cur = conn.execute("DELETE FROM aql_corrections WHERE owner = ?", (owner,))
         conn.commit()
         return cur.rowcount

@@ -9,6 +9,11 @@ and feed them into the FewShotIndex BM25 corpus so future similar
 questions benefit. The two stores are deliberately separate — they
 have different lookup keys, different lifecycle triggers, and
 different callers.
+
+A Cypher→AQL correction belongs to the user who saved it
+(:func:`correction_owner`): every ``/corrections`` route needs a session, and
+``/translate`` / ``/execute`` apply only the caller's own corrections, so
+AQL one user saved never runs in another user's request.
 """
 
 from __future__ import annotations
@@ -19,20 +24,43 @@ from fastapi import Depends, HTTPException
 
 from ... import corrections as _corrections
 from ... import nl_corrections as _nl_corrections
+from ...schema_acquire import schema_scope_key
 from ..app import app
 from ..models import CorrectionRequest, NLCorrectionRequest
 from ..observability import log_endpoint_timing
-from ..security import _check_compute_rate_limit, _require_session_in_public_mode, _Session
+from ..security import _check_compute_rate_limit, _get_session, _require_session_in_public_mode, _Session
+
+
+def correction_owner(session: _Session | None) -> str:
+    """Whose corrections *session* reads and writes: the server, user and
+    database its handle connects to (the key the schema cache uses), or
+    ``""`` when there is no session or its user cannot be told."""
+    return schema_scope_key(session.db) if session is not None else ""
+
+
+def _require_owner(session: _Session) -> str:
+    owner = correction_owner(session)
+    if not owner:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "corrections need a session whose server and user are known",
+                "code": "correction_owner_unknown",
+            },
+        )
+    return owner
 
 
 @app.post("/corrections", dependencies=[Depends(_check_compute_rate_limit)])
 def save_correction(
     req: CorrectionRequest,
-    _auth: _Session | None = Depends(_require_session_in_public_mode),
+    session: _Session = Depends(_get_session),
 ):
-    """Save a user-corrected AQL query for future reuse."""
+    """Save a user-corrected AQL query for the caller's future reuse."""
+    owner = _require_owner(session)
     t0 = time.perf_counter()
     row_id = _corrections.save(
+        owner=owner,
         cypher=req.cypher,
         mapping=req.mapping,
         database=req.database,
@@ -53,11 +81,12 @@ def save_correction(
 @app.get("/corrections", dependencies=[Depends(_check_compute_rate_limit)])
 def list_corrections(
     limit: int = 100,
-    _auth: _Session | None = Depends(_require_session_in_public_mode),
+    session: _Session = Depends(_get_session),
 ):
-    """List stored corrections, most recent first."""
+    """List the caller's corrections, most recent first."""
+    owner = _require_owner(session)
     t0 = time.perf_counter()
-    items = _corrections.list_all(limit=limit)
+    items = _corrections.list_all(limit=limit, owner=owner)
     log_endpoint_timing(
         "/corrections",
         round((time.perf_counter() - t0) * 1000, 1),
@@ -86,11 +115,12 @@ def list_corrections(
 @app.delete("/corrections/{correction_id}", dependencies=[Depends(_check_compute_rate_limit)])
 def delete_correction(
     correction_id: int,
-    _auth: _Session | None = Depends(_require_session_in_public_mode),
+    session: _Session = Depends(_get_session),
 ):
-    """Delete a single correction."""
+    """Delete one of the caller's corrections."""
+    owner = _require_owner(session)
     t0 = time.perf_counter()
-    found = _corrections.delete(correction_id)
+    found = _corrections.delete(correction_id, owner=owner)
     log_endpoint_timing(
         "/corrections/{id}",
         round((time.perf_counter() - t0) * 1000, 1),
@@ -105,11 +135,12 @@ def delete_correction(
 
 @app.delete("/corrections", dependencies=[Depends(_check_compute_rate_limit)])
 def delete_all_corrections(
-    _auth: _Session | None = Depends(_require_session_in_public_mode),
+    session: _Session = Depends(_get_session),
 ):
-    """Delete all corrections."""
+    """Delete all of the caller's corrections."""
+    owner = _require_owner(session)
     t0 = time.perf_counter()
-    count = _corrections.delete_all()
+    count = _corrections.delete_all(owner=owner)
     log_endpoint_timing(
         "/corrections",
         round((time.perf_counter() - t0) * 1000, 1),
