@@ -56,6 +56,7 @@ interface Props {
   error: string | null;
   onModified?: (modified: boolean, editedAql: string) => void;
   mapping?: Record<string, unknown>;
+  /** Called after the Format button has reindented the AQL (not when it was already formatted). */
   onFormat?: () => void;
   highlightLines?: number[];
   onHoverLine?: (line: number | null) => void;
@@ -133,7 +134,7 @@ function formatAql(src: string): string {
   return lines.join("\n");
 }
 
-export default function AqlEditor({ value, bindVars, error, onModified, mapping, onFormat: _onFormat, highlightLines, onHoverLine }: Props) {
+export default function AqlEditor({ value, bindVars, error, onModified, mapping, onFormat, highlightLines, onHoverLine }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const [showBindVars, setShowBindVars] = useState(false);
@@ -280,8 +281,9 @@ export default function AqlEditor({ value, bindVars, error, onModified, mapping,
       view.dispatch({
         changes: { from: 0, to: current.length, insert: formatted },
       });
+      onFormat?.();
     }
-  }, []);
+  }, [onFormat]);
 
   const hasBindVars = Object.keys(bindVars).length > 0;
 
