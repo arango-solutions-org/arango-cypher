@@ -237,6 +237,40 @@ _CORPUS: list[_RedTeamCase] = [
         expected_codes=frozenset({"UNCONSTRAINED_COLLECTION_SCAN"}),
     ),
     _RedTeamCase(
+        name="T1_write_by_key",
+        threat="T1",
+        # UPDATE 'b1' WITH {} IN Employee RETURN OLD: no scan in the plan.
+        plan=_plan(
+            _calc(_val("b1"), out="k", nid=3), {"type": "UpdateNode", "id": 4, "collection": "Employee"}
+        ),
+        expected_codes=frozenset({"UNCHECKED_PLAN_NODE"}),
+    ),
+    _RedTeamCase(
+        name="T4_shortest_path",
+        threat="T4",
+        plan=_plan({"type": "ShortestPathNode", "id": 3}),
+        expected_codes=frozenset({"UNCHECKED_PLAN_NODE"}),
+    ),
+    _RedTeamCase(
+        name="T1_join_with_an_unscoped_lookup",
+        threat="T1",
+        # 3.12 JoinNode: doc's lookup carries no tenant test.
+        plan=_plan(
+            {
+                "type": "JoinNode",
+                "id": 3,
+                "indexInfos": [
+                    {
+                        "collection": "Employee",
+                        "outVariable": {"name": "doc", "id": 100},
+                        "condition": {"type": "n-ary or", "subNodes": []},
+                    }
+                ],
+            }
+        ),
+        expected_codes=frozenset({"INDEX_MISSING_TENANT_PREDICATE"}),
+    ),
+    _RedTeamCase(
         name="T2_foreign_literal_inline_filter",
         threat="T2",
         plan=_plan(_enum("Employee", flt=_eq(_attr("doc", "TENANT_HEX_ID"), _val("tenant-B-uuid")))),
