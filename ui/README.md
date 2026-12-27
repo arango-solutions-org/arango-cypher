@@ -34,6 +34,9 @@ npm test           # Vitest (tests sit beside their source, e.g. src/api/client.
 npm run build      # tsc -b, then vite build into dist/
 ```
 
+CI runs all three (the `ui` job in `.github/workflows/ci.yml`), so a lint
+error or failing test blocks a PR.
+
 The service serves `dist/` (see `arango_cypher/service/ui.py`). `dist/` is
 gitignored, so rebuild after pulling UI changes; at startup the service logs a
 `UI bundle is stale` warning when `dist/` is older than `src/`.
