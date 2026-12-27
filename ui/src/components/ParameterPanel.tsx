@@ -41,21 +41,35 @@ function serializeValue(val: unknown): string {
   return JSON.stringify(val);
 }
 
+// One draft per parameter the query names: text the user is typing is kept, and a
+// newly named parameter starts from its current value.
+function syncDrafts(
+  names: string[],
+  params: Record<string, unknown>,
+  prev: Record<string, string>,
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const name of names) {
+    next[name] = prev[name] ?? serializeValue(params[name]);
+  }
+  return next;
+}
+
 export default function ParameterPanel({ cypher, params, onChange }: Props) {
   const detectedNames = useMemo(() => extractParams(cypher), [cypher]);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>(() => syncDrafts(detectedNames, params, {}));
+  // Re-sync the drafts while rendering when the names or params change, rather
+  // than in an effect (https://react.dev/learn/you-might-not-need-an-effect).
+  const [syncedWith, setSyncedWith] = useState({ names: detectedNames, params });
+  if (syncedWith.names !== detectedNames || syncedWith.params !== params) {
+    setSyncedWith({ names: detectedNames, params });
+    setDrafts((prev) => syncDrafts(detectedNames, params, prev));
+  }
   const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
-
+  // Declared before the effect that calls it, so it runs first on each commit.
   useEffect(() => {
-    setDrafts((prev) => {
-      const next: Record<string, string> = {};
-      for (const name of detectedNames) {
-        next[name] = prev[name] ?? serializeValue(params[name]);
-      }
-      return next;
-    });
-  }, [detectedNames, params]);
+    onChangeRef.current = onChange;
+  }, [onChange]);
 
   useEffect(() => {
     const next: Record<string, unknown> = {};

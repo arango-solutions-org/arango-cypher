@@ -106,6 +106,20 @@ interface Layout {
 
 const LEFT_MARGIN = 160; // room for self-loop arrows on the left
 
+// Pan and zoom that centre *bounds* in a container of *size*, or null while the
+// container has no size yet.
+function fitView(
+  size: { w: number; h: number },
+  bounds: Layout["bounds"],
+): { pan: { x: number; y: number }; zoom: number } | null {
+  if (size.w === 0 || size.h === 0) return null;
+  const zoom = Math.min(size.w / bounds.w, size.h / bounds.h, 2.5) * 0.88;
+  return {
+    pan: { x: size.w / 2 - (bounds.x + bounds.w / 2) * zoom, y: size.h / 2 - (bounds.y + bounds.h / 2) * zoom },
+    zoom,
+  };
+}
+
 function computeLayout(entities: EntityInfo[], relationships: RelInfo[]): Layout {
   const ontoCards = new Map<string, CardPos>();
   const physCards = new Map<string, CardPos>();
@@ -253,6 +267,8 @@ export default function SchemaGraph({ mapping }: Props) {
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
   const drag = useRef<{ sx: number; sy: number; px: number; py: number } | null>(null);
+  // The cursor reads this, not drag.current: a ref change does not re-render.
+  const [dragging, setDragging] = useState(false);
 
   const updateSize = useCallback(() => {
     if (containerRef.current) setSize({ w: containerRef.current.clientWidth, h: containerRef.current.clientHeight });
@@ -317,14 +333,23 @@ export default function SchemaGraph({ mapping }: Props) {
   const keyOf = (b: { from: string; to: string }) => `${b.from}\u0001${b.to}`;
 
   const fitToView = useCallback(() => {
-    if (size.w === 0 || size.h === 0) return;
-    const b = layout.bounds;
-    const z = Math.min(size.w / b.w, size.h / b.h, 2.5) * 0.88;
-    setPan({ x: size.w / 2 - (b.x + b.w / 2) * z, y: size.h / 2 - (b.y + b.h / 2) * z });
-    setZoom(z);
+    const fit = fitView(size, layout.bounds);
+    if (!fit) return;
+    setPan(fit.pan);
+    setZoom(fit.zoom);
   }, [size, layout.bounds]);
 
-  useEffect(() => { fitToView(); }, [fitToView]);
+  // Refit whenever the container size or the layout changes, while rendering
+  // rather than in an effect (https://react.dev/learn/you-might-not-need-an-effect).
+  const [fittedFor, setFittedFor] = useState<{ size: typeof size; bounds: Layout["bounds"] } | null>(null);
+  if (fittedFor?.size !== size || fittedFor.bounds !== layout.bounds) {
+    setFittedFor({ size, bounds: layout.bounds });
+    const fit = fitView(size, layout.bounds);
+    if (fit) {
+      setPan(fit.pan);
+      setZoom(fit.zoom);
+    }
+  }
 
   const onWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault();
@@ -333,17 +358,17 @@ export default function SchemaGraph({ mapping }: Props) {
     const f = e.deltaY < 0 ? 1.15 : 1 / 1.15;
     setZoom((z) => { const nz = Math.max(0.1, Math.min(5, z * f)); setPan((p) => ({ x: mx - (mx - p.x) * (nz / z), y: my - (my - p.y) * (nz / z) })); return nz; });
   }, []);
-  const onPointerDown = useCallback((e: React.PointerEvent) => { if (e.button !== 0) return; (e.target as Element).setPointerCapture?.(e.pointerId); drag.current = { sx: e.clientX, sy: e.clientY, px: pan.x, py: pan.y }; }, [pan]);
+  const onPointerDown = useCallback((e: React.PointerEvent) => { if (e.button !== 0) return; (e.target as Element).setPointerCapture?.(e.pointerId); drag.current = { sx: e.clientX, sy: e.clientY, px: pan.x, py: pan.y }; setDragging(true); }, [pan]);
   const onPointerMove = useCallback((e: React.PointerEvent) => { if (!drag.current) return; setPan({ x: drag.current.px + (e.clientX - drag.current.sx), y: drag.current.py + (e.clientY - drag.current.sy) }); }, []);
-  const onPointerUp = useCallback(() => { drag.current = null; }, []);
+  const onPointerUp = useCallback(() => { drag.current = null; setDragging(false); }, []);
 
   if (entities.length === 0) {
     return <div ref={containerRef} className="flex items-center justify-center h-full text-gray-400 text-sm bg-gray-950">Load a mapping to see the schema graph.</div>;
   }
 
   return (
-    <div ref={containerRef} className="h-full bg-gray-900 relative select-none" style={{ overflow: "hidden", cursor: drag.current ? "grabbing" : "grab", touchAction: "none" }}
-      onWheel={onWheel} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}>
+    <div ref={containerRef} className="h-full bg-gray-900 relative select-none" style={{ overflow: "hidden", cursor: dragging ? "grabbing" : "grab", touchAction: "none" }}
+      onWheel={onWheel} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
       <div className="absolute top-2 right-2 z-10 flex gap-1">
         <button onClick={() => setZoom((z) => Math.min(5, z * 1.3))} className="w-7 h-7 rounded bg-gray-800/80 text-gray-300 hover:bg-gray-700 text-sm font-bold flex items-center justify-center backdrop-blur">+</button>
         <button onClick={() => setZoom((z) => Math.max(0.1, z / 1.3))} className="w-7 h-7 rounded bg-gray-800/80 text-gray-300 hover:bg-gray-700 text-sm font-bold flex items-center justify-center backdrop-blur">&minus;</button>

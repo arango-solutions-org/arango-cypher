@@ -28,19 +28,40 @@ const STATIC_SAMPLES: StaticSample[] = [
   { name: "Aggregation with grouping", cypher: "MATCH (p:Person)-[:ACTED_IN]->(m:Movie) RETURN m.title, count(p) AS actorCount ORDER BY actorCount DESC LIMIT 5", category: "Aggregation" },
 ];
 
+// The service's samples for one dataset choice ("" is every dataset).
+interface SampleLoad {
+  dataset: string;
+  queries: SampleQuery[];
+  error: string | null;
+}
+
 export default function SampleQueries({ onSelect, onClose, minedExamples = [] }: Props) {
-  const [apiQueries, setApiQueries] = useState<SampleQuery[]>([]);
   const [filter, setFilter] = useState("");
   const [dataset, setDataset] = useState<string>("");
-  const [loading, setLoading] = useState(true);
+  const [load, setLoad] = useState<SampleLoad | null>(null);
+  // From the every-dataset load, so choosing one dataset keeps the others listed.
+  const [datasets, setDatasets] = useState<string[]>([]);
+  const loading = load?.dataset !== dataset;
 
   useEffect(() => {
-    setLoading(true);
+    let current = true;
     getSampleQueries(dataset || undefined)
-      .then((r) => setApiQueries(r.queries))
-      .catch(() => setApiQueries([]))
-      .finally(() => setLoading(false));
+      .then((r) => {
+        if (!current) return;
+        setLoad({ dataset, queries: r.queries, error: null });
+        if (!dataset) setDatasets([...new Set(r.queries.map((q) => q.dataset))].sort());
+      })
+      .catch((err: unknown) => {
+        if (!current) return;
+        setLoad({ dataset, queries: [], error: err instanceof Error ? err.message : String(err) });
+      });
+    // A response for a dataset that is no longer chosen is dropped.
+    return () => {
+      current = false;
+    };
   }, [dataset]);
+
+  const apiQueries = useMemo(() => load?.queries ?? [], [load]);
 
   const allItems = useMemo(() => {
     const items: {
@@ -94,11 +115,6 @@ export default function SampleQueries({ onSelect, onClose, minedExamples = [] }:
     );
   }, [filtered]);
 
-  const datasets = useMemo(
-    () => [...new Set(apiQueries.map((q) => q.dataset))].sort(),
-    [apiQueries],
-  );
-
   const handleSelect = useCallback(
     (cypher: string, params?: Record<string, unknown>) => {
       onSelect(cypher, params);
@@ -143,6 +159,12 @@ export default function SampleQueries({ onSelect, onClose, minedExamples = [] }:
             </select>
           )}
         </div>
+
+        {!loading && load?.error && (
+          <p role="alert" className="px-4 py-1.5 text-xs text-amber-400 border-b border-gray-800">
+            Couldn't load the service's sample queries ({load.error}). The built-in samples are listed.
+          </p>
+        )}
 
         <div className="flex-1 overflow-y-auto min-h-0">
           {loading && apiQueries.length === 0 && STATIC_SAMPLES.length === 0 ? (
