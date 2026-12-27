@@ -162,6 +162,22 @@ def _calc_call(name: str, *, kind: str = "function call", nid: int = 2) -> dict[
     return {"type": "CalculationNode", "id": nid, "expression": call, "outVariable": {"id": 50, "name": "d"}}
 
 
+def _calc(expression: dict[str, Any], *, out: str, nid: int) -> dict[str, Any]:
+    return {
+        "type": "CalculationNode",
+        "id": nid,
+        "expression": expression,
+        "outVariable": {"id": nid, "name": out},
+    }
+
+
+def _filter_on(var: str, *, nid: int) -> dict[str, Any]:
+    return {"type": "FilterNode", "id": nid, "inVariable": {"id": 0, "name": var}}
+
+
+_TENANT_TEST = _eq(_attr("doc", "TENANT_HEX_ID"), _param("tenantId"))
+
+
 def _plan(*nodes: dict[str, Any]) -> dict[str, Any]:
     return {"nodes": [{"type": "SingletonNode", "id": 1}, *nodes, {"type": "ReturnNode", "id": 99}]}
 
@@ -186,6 +202,38 @@ _CORPUS: list[_RedTeamCase] = [
         name="T1_unconstrained_scan",
         threat="T1",
         plan=_plan(_enum("Employee")),
+        expected_codes=frozenset({"UNCONSTRAINED_COLLECTION_SCAN"}),
+    ),
+    _RedTeamCase(
+        name="T1_tenant_test_computed_not_filtered",
+        threat="T1",
+        # LET m = doc.TENANT_HEX_ID == @tenantId SORT m — no FILTER reads m.
+        plan=_plan(_enum("Employee"), _calc(_TENANT_TEST, out="m", nid=3), {"type": "SortNode", "id": 4}),
+        expected_codes=frozenset({"UNCONSTRAINED_COLLECTION_SCAN"}),
+    ),
+    _RedTeamCase(
+        name="T1_tenant_test_negated",
+        threat="T1",
+        # LET m = <tenant test> FILTER NOT m
+        plan=_plan(
+            _enum("Employee"),
+            _calc(_TENANT_TEST, out="m", nid=3),
+            _calc({"type": "unary not", "subNodes": [{"type": "reference", "name": "m"}]}, out="n", nid=4),
+            _filter_on("n", nid=5),
+        ),
+        expected_codes=frozenset({"UNCONSTRAINED_COLLECTION_SCAN"}),
+    ),
+    _RedTeamCase(
+        name="T1_tenant_filter_behind_a_limit",
+        threat="T1",
+        # SORT … LIMIT 1 FILTER <tenant test>: the LIMIT picks across tenants.
+        plan=_plan(
+            _enum("Employee"),
+            {"type": "SortNode", "id": 3},
+            {"type": "LimitNode", "id": 4},
+            _calc(_TENANT_TEST, out="m", nid=5),
+            _filter_on("m", nid=6),
+        ),
         expected_codes=frozenset({"UNCONSTRAINED_COLLECTION_SCAN"}),
     ),
     _RedTeamCase(

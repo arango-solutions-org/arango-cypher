@@ -1778,7 +1778,11 @@ bypass still runs them. It refuses collection-level calls the same way:
 `COLLECTION_COUNT()`, which is also how the plan gives `LENGTH(collection)` /
 `COUNT(collection)` (`COLLECTION_COUNT_CALL`; count the rows of a `FOR` loop
 instead), `COLLECTIONS()` (`COLLECTION_LIST_CALL`) and `PREGEL_RESULT()`
-(`PREGEL_RESULT_CALL`). An admin session, the only kind
+(`PREGEL_RESULT_CALL`). A tenant test scopes a scan only as a FILTER that
+reads it directly after the scan (or fused into it): one the query merely
+computes (`LET m = <test> FILTER NOT m`), or that sits behind a `SORT`,
+`LIMIT`, `COLLECT`, subquery or another loop, does not count, so Layer 4
+injects the tenant FILTER and Layer 5 refuses the query without it. An admin session, the only kind
 that may run `cross_tenant` queries (MT-7), is granted at `/connect` to a user
 the server lists in `ARANGO_CYPHER_ADMIN_USERS` (empty by default); `isAdmin`
 in the request alone is refused with 403 `admin_not_allowed`.

@@ -54,6 +54,7 @@ from arango_cypher.nl2cypher.tenant_scope import (
 )
 from arango_cypher.tenant_plan_validator import (
     TenantScopeViolation,
+    guarding_filter_exprs,
     validate_plan,
 )
 
@@ -346,6 +347,122 @@ class TestEnumerateCollection:
         with pytest.raises(TenantScopeViolation) as exc_info:
             _call_validate(plan=plan)
         assert exc_info.value.code == "UNCONSTRAINED_COLLECTION_SCAN"
+
+
+class TestOnlyAFilterDirectlyAfterTheAccessScopesIt:
+    """A tenant test scopes a scan only when a FILTER tests it before
+    anything else reads the rows. Real EXPLAIN shapes: ``LET m = <test>
+    FILTER NOT m SORT m`` keeps ``m`` as a calculation the FILTER negates,
+    and ``SORT … LIMIT 1 FILTER <test>`` keeps the FILTER behind the
+    LIMIT, which has already picked a row from every tenant's data."""
+
+    def _scan_then(self, *nodes: dict[str, Any]) -> dict[str, Any]:
+        return _wrap_plan(
+            [_singleton_node(), _enum_node(nid=2, collection="Employee"), *nodes, _return_node(nid=99)]
+        )
+
+    @staticmethod
+    def _tenant_calc(nid: int = 3) -> dict[str, Any]:
+        return _calc_eq_attr_bindvar(nid=nid, var_name="doc", attr="TENANT_HEX_ID", bindvar="tenantId")
+
+    def _refused(self, plan: dict[str, Any], code: str = "UNCONSTRAINED_COLLECTION_SCAN") -> None:
+        with pytest.raises(TenantScopeViolation) as exc_info:
+            _call_validate(plan=plan)
+        assert exc_info.value.code == code
+
+    def test_a_tenant_test_no_filter_reads_is_refused(self) -> None:
+        self._refused(self._scan_then(self._tenant_calc(), {"type": "SortNode", "id": 4}))
+
+    def test_a_negated_tenant_test_is_refused(self) -> None:
+        negated = {
+            "type": "CalculationNode",
+            "id": 4,
+            "outVariable": {"name": "_calc4", "id": 204},
+            "expression": {"type": "unary not", "subNodes": [{"type": "reference", "name": "_calc3"}]},
+        }
+        self._refused(
+            self._scan_then(
+                self._tenant_calc(), negated, _filter_node(nid=5, calc_id=4), {"type": "SortNode", "id": 6}
+            )
+        )
+
+    @pytest.mark.parametrize(
+        "between",
+        [
+            {"type": "SortNode", "id": 3},
+            {"type": "LimitNode", "id": 3},
+            {"type": "CollectNode", "id": 3},
+            {"type": "SubqueryStartNode", "id": 3},
+            _enum_node(nid=3, collection="Country", outvar="c", outvar_id=101),
+        ],
+        ids=["sort", "limit", "collect", "subquery", "another-loop"],
+    )
+    def test_a_filter_behind_a_node_that_reads_the_rows_is_refused(self, between: dict[str, Any]) -> None:
+        self._refused(self._scan_then(between, self._tenant_calc(nid=4), _filter_node(nid=5, calc_id=4)))
+
+    def test_a_filter_after_other_calculations_and_filters_is_accepted(self) -> None:
+        other = _calc_eq_attr_literal(nid=3, var_name="doc", attr="name", literal="x")
+        _call_validate(
+            plan=self._scan_then(
+                other,
+                _filter_node(nid=4, calc_id=3),
+                self._tenant_calc(nid=5),
+                _filter_node(nid=6, calc_id=5),
+            )
+        )
+
+    def test_a_filter_behind_the_optimizers_no_results_node_is_accepted(self) -> None:
+        # FILTER t == @tenantId FILTER t == 'tenant-B-uuid': EXPLAIN puts a
+        # NoResultsNode between the scan and the contradicting filters.
+        _call_validate(
+            plan=self._scan_then(
+                {"type": "NoResultsNode", "id": 3}, self._tenant_calc(nid=4), _filter_node(nid=5, calc_id=4)
+            )
+        )
+
+    def test_an_index_with_the_tenant_test_only_computed_is_refused(self) -> None:
+        index = {
+            "type": "IndexNode",
+            "id": 2,
+            "collection": "Employee",
+            "outVariable": {"name": "doc", "id": 100},
+            "condition": {},
+        }
+        plan = _wrap_plan([_singleton_node(), index, self._tenant_calc(), _return_node(nid=99)])
+        self._refused(plan, "INDEX_MISSING_TENANT_PREDICATE")
+
+    def test_a_tenant_root_key_test_no_filter_reads_is_refused(self) -> None:
+        plan = _wrap_plan(
+            [
+                _singleton_node(),
+                _enum_node(nid=2, collection="Tenant"),
+                _calc_eq_attr_bindvar(nid=3, var_name="doc", attr="_key", bindvar="tenantKey"),
+                _return_node(nid=99),
+            ]
+        )
+        with pytest.raises(TenantScopeViolation) as exc_info:
+            _call_validate(plan=plan, bind_vars={"tenantId": "tenant-A-uuid", "tenantKey": "tenant-A-uuid"})
+        assert exc_info.value.code == "TENANT_ROOT_UNCONSTRAINED"
+
+    def test_a_tenant_root_key_filter_is_accepted(self) -> None:
+        plan = _wrap_plan(
+            [
+                _singleton_node(),
+                _enum_node(nid=2, collection="Tenant"),
+                _calc_eq_attr_bindvar(nid=3, var_name="doc", attr="_key", bindvar="tenantKey"),
+                _filter_node(nid=4, calc_id=3),
+                _return_node(nid=99),
+            ]
+        )
+        _call_validate(plan=plan, bind_vars={"tenantId": "tenant-A-uuid", "tenantKey": "tenant-A-uuid"})
+
+    def test_the_helper_reads_only_the_run_after_the_node(self) -> None:
+        scan = _enum_node(nid=2, collection="Employee")
+        tenant = self._tenant_calc(nid=4)
+        nodes = [_singleton_node(), self._tenant_calc(nid=3), _filter_node(nid=9, calc_id=3), scan, tenant]
+        nodes.append(_filter_node(nid=5, calc_id=4))
+        assert guarding_filter_exprs(nodes, scan) == [tenant["expression"]]
+        assert guarding_filter_exprs(nodes, _enum_node(nid=2, collection="Employee")) == []
 
 
 # ---------------------------------------------------------------------------
@@ -712,8 +829,11 @@ class TestTraversalNode:
             "outVariable": {"name": "6", "id": 6},
             "expression": self._field("compare ==", {"type": "parameter", "name": "tenantId"}),
         }
+        filter_node = {"type": "FilterNode", "id": 4, "inVariable": {"name": "6", "id": 6}}
         self._validate(
-            self._real(prune=self._field("compare !=", {"type": "parameter", "name": "tenantId"})), calc
+            self._real(prune=self._field("compare !=", {"type": "parameter", "name": "tenantId"})),
+            calc,
+            filter_node,
         )
 
     def test_a_prune_that_stops_at_more_than_other_tenants_is_accepted(self) -> None:
