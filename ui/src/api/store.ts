@@ -611,13 +611,14 @@ function reducer(state: AppState, action: Action): AppState {
 // without a React tree or a mocked dispatcher.
 export { reducer as __reducerForTest };
 
+// Actions whose resulting state is saved to localStorage.
+const PERSIST_ACTIONS: ReadonlySet<Action["type"]> = new Set<Action["type"]>([
+  "SET_CYPHER", "NL_SUCCESS", "SET_MAPPING", "SET_PARAMS",
+  "ADD_HISTORY", "CLEAR_HISTORY", "RESTORE_FROM_HISTORY",
+]);
+
 export function useAppState() {
   const [state, dispatch] = useReducer(reducer, initialState);
-
-  const PERSIST_ACTIONS = new Set([
-    "SET_CYPHER", "NL_SUCCESS", "SET_MAPPING", "SET_PARAMS",
-    "ADD_HISTORY", "CLEAR_HISTORY", "RESTORE_FROM_HISTORY",
-  ]);
 
   const persistAndDispatch = useCallback(
     (action: Action) => {
