@@ -2,10 +2,9 @@
 
 **Authoritative measurement:** `tests/tck/execution_ledger.tsv` (live execution, per
 scenario; generated view: `tests/tck/COVERAGE_REPORT.md`)  
-**Machine-readable declaration:** `arango_cypher/profile.py` (as of 2026-12-26 its
-`not_yet_supported` list still names multi-type hops, `UNWIND … WITH … <write>`,
-positional parameters, temporal functions and generic `CALL`, which this matrix shows
-as supported or partial; the profile is behind)  
+**Machine-readable declaration:** `arango_cypher/profile.py`, served at
+`GET /cypher-profile`; `tests/test_profile.py` translates a query for each capability
+and limit it declares  
 **Last synchronized:** 2026-12-26, against the execution ledger of 2026-11-23
 
 This matrix is the compatibility contract for documentation, API consumers,

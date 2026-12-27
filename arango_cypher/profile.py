@@ -1,8 +1,9 @@
 """
-Arango Cypher profile manifest for NL/agent integration (see docs/python_prd.md §2A).
+Arango Cypher profile manifest for NL/agent integration (see docs/PRD.md §10.2).
 
-Single source of truth for *declared* translator capabilities. Keep in sync with README
-and fail-fast behavior in translate_v0; tests should assert critical keys exist.
+Single source of truth for *declared* translator capabilities. Keep in sync with
+docs/cypher_capability_matrix.md, the README and fail-fast behavior in translate_v0;
+tests/test_profile.py translates a query for each declared capability and limit.
 """
 
 from __future__ import annotations
@@ -39,7 +40,9 @@ def build_cypher_profile() -> dict[str, Any]:
         "completeness_bar": DEFAULT_COMPLETENESS_BAR,
         "documentation": {
             "readme_subset_anchor": "supported-cypher-subset",
-            "prd_sections": ["§2A", "§7A", "§10A"],
+            "prd_document": "docs/PRD.md",
+            "prd_sections": ["§8", "§9", "§10.2"],
+            "capability_matrix": "docs/cypher_capability_matrix.md",
         },
         "extensions": {
             "portable_mode_default": True,
@@ -68,6 +71,9 @@ def build_cypher_profile() -> dict[str, Any]:
                 "inline_node_properties",
                 "inline_relationship_properties",
                 "unlabeled_node_single_collection_inference",
+                "multiple_relationship_types_per_hop",
+                "named_paths",
+                "shortest_path_bound_endpoints",
             ],
             "where_features": [
                 "and_or_not_xor",
@@ -81,6 +87,7 @@ def build_cypher_profile() -> dict[str, Any]:
                 "starts_with",
                 "ends_with",
                 "contains",
+                "list_quantifiers_three_valued",
             ],
             "return_features": [
                 "projections",
@@ -95,7 +102,7 @@ def build_cypher_profile() -> dict[str, Any]:
                 "pipeline_stages",
                 "with_then_match",
             ],
-            "parameters": ["named_dollar_param"],
+            "parameters": ["named_dollar_param", "positional_dollar_param"],
             "property_access": ["dot_paths_nested_documents"],
             "functions": [
                 "size",
@@ -140,17 +147,48 @@ def build_cypher_profile() -> dict[str, Any]:
                 "arango.k_shortest_paths",
             ],
             "embedded_relationship_styles": ["EMBEDDED"],
+            # Neo4j and APOC built-ins are not among these (see not_yet_supported).
+            "procedures": ["register_procedure", "register_table_procedure"],
+            # Constant arguments are folded at translate time with Neo4j semantics;
+            # translate(temporal_strings=True) reads stored temporal strings at run time
+            # (accessors, duration arithmetic, ORDER BY by instant).
+            "temporal": ["constant_temporal_expressions", "temporal_strings_option"],
+            # translate() and validate_cypher_profile() refuse these shapes and name
+            # translate_plan(); translate_plan() / execute_plan() run them as several
+            # AQL statements in one stream transaction.
+            "multi_statement_plans": [
+                "unwind_with_write_pipelines",
+                "writes_that_read_their_own_writes",
+                "same_collection_multi_write",
+            ],
         },
         "not_yet_supported": [
-            "multiple_relationship_types_per_hop",
             "complex_write_clause_pipelines",
-            "unwind_with_write_pipelines",
-            "same_collection_multi_write_transactions",
-            "positional_parameters",
             "multi_label_nodes_without_label_mapping",
-            "temporal_types_and_functions",
-            "neo4j_procedures_and_generic_call",
+            "multiple_relationship_types_in_writes",
+            "multiple_relationship_types_across_mapping_styles",
+            "temporal_functions_over_runtime_values",
+            "neo4j_builtin_procedures",
+            "all_shortest_paths",
+            "shortest_path_unbound_endpoints",
         ],
+        "not_yet_supported_notes": {
+            "complex_write_clause_pipelines": (
+                "In one statement (translate()); supported.multi_statement_plans covers them "
+                "through translate_plan()."
+            ),
+            "multiple_relationship_types_in_writes": "CREATE / MERGE take exactly one relationship type.",
+            "multiple_relationship_types_across_mapping_styles": (
+                "A hop's types must share a mapping style and type-discriminated collection; "
+                "a bare edge scan MATCH ()-[r:A|B]->() is refused too."
+            ),
+            "temporal_functions_over_runtime_values": (
+                "time(), duration.between() and similar over stored values; constant "
+                "arguments are folded, and date() of a stored value translates."
+            ),
+            "neo4j_builtin_procedures": "db.labels(), apoc.* and other Neo4j built-ins.",
+            "shortest_path_unbound_endpoints": "Bind both endpoints earlier in the query first.",
+        },
         "validation": {
             "validate_cypher_profile_behavior": (
                 "Without mapping: syntax-only (ANTLR parse). "
