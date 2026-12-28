@@ -14,17 +14,16 @@ are caught in CI instead of in a support thread.
 from __future__ import annotations
 
 import os
-from unittest import mock
 
 import pytest
 from fastapi.testclient import TestClient
 
-from arango_cypher import service
 from arango_cypher.service import (
     _describe_connect_error,
     _walk_cause_chain,
     app,
 )
+from tests.helpers.service_reload import patched_arango_client
 
 
 class TestWalkCauseChain:
@@ -151,7 +150,9 @@ class TestConnectEndpointSurfaces:
                 raise _simulate_client_connection_error()
 
         class _FakeClient:
-            def __init__(self, hosts):
+            # Mirrors the call /connect makes: ArangoClient(hosts=url), plus
+            # the keyword arguments python-arango's constructor accepts.
+            def __init__(self, hosts="http://127.0.0.1:8529", **_kwargs):
                 self.hosts = hosts
 
             def db(self, *_args, **_kwargs):
@@ -160,7 +161,11 @@ class TestConnectEndpointSurfaces:
             def close(self):
                 pass
 
-        with mock.patch.object(service, "ArangoClient", _FakeClient):
+        # patched_arango_client patches every live copy of the service
+        # module: after test_service_hardening reloads it, /connect reads a
+        # different copy than a top-level import holds, so a plain
+        # mock.patch.object missed it and the test failed in that order.
+        with patched_arango_client(_FakeClient):
             client = TestClient(app)
             resp = client.post(
                 "/connect",
