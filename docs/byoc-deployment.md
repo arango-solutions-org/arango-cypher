@@ -222,8 +222,9 @@ forward arbitrary application environment to the container, so passing
 it into a minimal bundled `.env`, which the service loads at import
 (`_load_dotenv_unless_disabled` in `arango_cypher/service/app.py`;
 `ARANGO_CYPHER_NO_DOTENV=1` skips it). With `PACKAGE_INCLUDE_ENV=1` the packager
-copies the repo `.env` over that file, so the repo `.env` must then set
-`ROOT_PATH` itself.
+copies the repo `.env` in first and then writes `ROOT_PATH` and the error-inbox
+settings, each replacing any line the repo `.env` had for the same key; the
+tarball is then written mode 600.
 
 Skip it and the Workbench still works — Vite's `base: "./"` makes its assets
 prefix-relative — but `/docs` renders a Swagger page that requests
