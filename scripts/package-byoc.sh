@@ -29,6 +29,10 @@ trap cleanup EXIT
 
 BUNDLE="${STAGE}/${NAME}"
 mkdir -p "${BUNDLE}"
+# The repo .env, or ENV_FILE (tests point it at a scratch file). Both the
+# PACKAGE_INCLUDE_ENV copy and the baked error-inbox settings read this file.
+ENV_SOURCE="${ENV_FILE:-${REPO_ROOT}/.env}"
+BUNDLE_ENV="${BUNDLE}/.env"
 
 # --- Python package + build metadata -------------------------------------
 cp -R "${REPO_ROOT}/arango_cypher" "${BUNDLE}/"
@@ -62,7 +66,7 @@ find "${BUNDLE}" -type f -name '*.pyc' -delete 2>/dev/null || true
 if [[ "${PACKAGE_INCLUDE_SAMPLES:-1}" == "1" ]]; then
 	sample_count=0
 	while IFS= read -r corpus; do
-		rel="${corpus#${REPO_ROOT}/}"
+		rel="${corpus#"${REPO_ROOT}"/}"
 		mkdir -p "${BUNDLE}/$(dirname "${rel}")"
 		cp "${corpus}" "${BUNDLE}/${rel}"
 		sample_count=$((sample_count + 1))
@@ -97,6 +101,43 @@ else
 	echo "==> Skipping the UI (PACKAGE_INCLUDE_UI=0): /frontend and /ui will 404." >&2
 fi
 
+# --- Bundle .env ---------------------------------------------------------
+# The bundle's .env is written in this order: the whole repo .env (only with
+# PACKAGE_INCLUDE_ENV=1), then ROOT_PATH, then the error inbox. Each baked
+# setting replaces any line for the same key, so a copied .env can neither
+# erase nor override what this script bakes.
+#
+# PACKAGE_INCLUDE_ENV is default OFF. The repo .env carries ARANGO_PASSWORD and
+# LLM API keys, which must not ride along in a tarball that gets uploaded,
+# archived or shared. Prefer setting env in the Container Manager UI.
+ENV_BUNDLED=0
+if [[ "${PACKAGE_INCLUDE_ENV:-0}" == "1" ]]; then
+	if [[ -f "${ENV_SOURCE}" ]]; then
+		cp "${ENV_SOURCE}" "${BUNDLE_ENV}"
+		ENV_BUNDLED=1
+		echo "==> Bundled .env (PACKAGE_INCLUDE_ENV=1) — confirm it holds no secret you" >&2
+		echo "    would not put in the archive. The tarball is written mode 600." >&2
+	else
+		echo "error: PACKAGE_INCLUDE_ENV=1 but ${ENV_SOURCE} does not exist." >&2
+		exit 1
+	fi
+elif [[ -f "${ENV_SOURCE}" ]]; then
+	echo "==> Skipping .env (set PACKAGE_INCLUDE_ENV=1 to bundle it; the UI is safer for secrets)." >&2
+fi
+
+bake() {  # bake KEY VALUE -> KEY=VALUE in the bundle .env, replacing any earlier KEY line
+	local key="$1" value="$2"
+	if [[ -f "${BUNDLE_ENV}" ]]; then
+		grep -vE "^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=" "${BUNDLE_ENV}" > "${BUNDLE_ENV}.tmp" || true
+		mv "${BUNDLE_ENV}.tmp" "${BUNDLE_ENV}"
+		# A copied .env without a final newline would glue KEY= onto its last line.
+		if [[ -s "${BUNDLE_ENV}" && -n "$(tail -c 1 "${BUNDLE_ENV}")" ]]; then
+			printf '\n' >> "${BUNDLE_ENV}"
+		fi
+	fi
+	printf '%s=%s\n' "${key}" "${value}" >> "${BUNDLE_ENV}"
+}
+
 # --- Mount prefix ---------------------------------------------------------
 # FastAPI needs its mount prefix to emit correct absolute URLs, and the
 # platform's deploy `env` map carries platform metadata only — it does not
@@ -112,25 +153,11 @@ fi
 #
 #   SERVICE_ROOT_PATH=/_service/uds/_db/<db>/<instance> bash scripts/package-byoc.sh
 if [[ -n "${SERVICE_ROOT_PATH:-}" ]]; then
-	printf 'ROOT_PATH=%s\n' "${SERVICE_ROOT_PATH%/}" >> "${BUNDLE}/.env"
+	bake ROOT_PATH "${SERVICE_ROOT_PATH%/}"
 	echo "==> Baked ROOT_PATH=${SERVICE_ROOT_PATH%/} into the bundle"
 else
 	echo "==> No SERVICE_ROOT_PATH set: /docs will point Swagger at the cluster-root spec." >&2
 	echo "    Pass SERVICE_ROOT_PATH=/_service/uds/_db/<db>/<instance> to fix it." >&2
-fi
-
-# --- Optional .env --------------------------------------------------------
-# Default OFF. The repo .env carries ARANGO_PASSWORD and LLM API keys, which
-# must not ride along in a tarball that gets uploaded, archived or shared.
-# Prefer setting env in the Container Manager UI.
-if [[ "${PACKAGE_INCLUDE_ENV:-0}" == "1" ]]; then
-	if [[ -f "${REPO_ROOT}/.env" ]]; then
-		cp "${REPO_ROOT}/.env" "${BUNDLE}/.env"
-		echo "==> Bundled .env (PACKAGE_INCLUDE_ENV=1) — confirm it holds no secret you" >&2
-		echo "    would not put in the archive." >&2
-	fi
-elif [[ -f "${REPO_ROOT}/.env" ]]; then
-	echo "==> Skipping .env (set PACKAGE_INCLUDE_ENV=1 to bundle it; the UI is safer for secrets)." >&2
 fi
 
 # --- Error inbox ----------------------------------------------------------
@@ -144,8 +171,8 @@ fi
 # PACKAGE_INCLUDE_ISSUE_INBOX=0 leaves them out.
 envval() {  # envval KEY -> value from the environment, else from .env (quotes stripped)
 	local key="$1" val="${!1:-}"
-	if [[ -z "${val}" && -f "${ENV_FILE:-${REPO_ROOT}/.env}" ]]; then
-		val="$(grep -E "^${key}=" "${ENV_FILE:-${REPO_ROOT}/.env}" | tail -1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")" || true
+	if [[ -z "${val}" && -f "${ENV_SOURCE}" ]]; then
+		val="$(grep -E "^${key}=" "${ENV_SOURCE}" | tail -1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")" || true
 	fi
 	printf '%s' "${val}"
 }
@@ -154,10 +181,8 @@ if [[ "${PACKAGE_INCLUDE_ISSUE_INBOX:-1}" == "1" ]]; then
 	INBOX_REPO="$(envval ARANGO_CYPHER_ISSUE_REPO)"
 	INBOX_TOKEN="$(envval ARANGO_CYPHER_ISSUE_TOKEN)"
 	if [[ -n "${INBOX_REPO}" && -n "${INBOX_TOKEN}" ]]; then
-		{
-			printf 'ARANGO_CYPHER_ISSUE_REPO=%s\n' "${INBOX_REPO}"
-			printf 'ARANGO_CYPHER_ISSUE_TOKEN=%s\n' "${INBOX_TOKEN}"
-		} >> "${BUNDLE}/.env"
+		bake ARANGO_CYPHER_ISSUE_REPO "${INBOX_REPO}"
+		bake ARANGO_CYPHER_ISSUE_TOKEN "${INBOX_TOKEN}"
 		INBOX_BAKED=1
 		echo "==> Baked the error inbox (${INBOX_REPO}); the tarball now holds its token — do not share it."
 	elif [[ -n "${INBOX_REPO}${INBOX_TOKEN}" ]]; then
@@ -181,7 +206,7 @@ else
 	echo "Wrote ${OUT} (flat: entrypoint at archive root)"
 fi
 
-if [[ "${INBOX_BAKED}" == "1" ]]; then
+if [[ "${INBOX_BAKED}" == "1" || "${ENV_BUNDLED}" == "1" ]]; then
 	chmod 600 "${OUT}"
 fi
 echo "==> $(du -h "${OUT}" | cut -f1) — verify with: tar -tzf ${OUT} | head"
