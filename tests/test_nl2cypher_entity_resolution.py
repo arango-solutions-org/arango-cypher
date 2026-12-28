@@ -14,10 +14,15 @@ minimal duck-typed mock (see :class:`_FakeDb`).  They pin:
 
 from __future__ import annotations
 
+import json
+import logging
 import re
 from typing import Any
 
 import pytest
+from arango.exceptions import AQLQueryExecuteError
+from arango.request import Request
+from arango.response import Response
 
 from arango_cypher.nl2cypher import (
     EntityResolver,
@@ -436,6 +441,58 @@ class TestResolveWithMockedDb:
             mapping=movies_mapping,
         )
         assert resolver.resolve('who is "X"?') == []
+
+
+def _aql_error(error_code: int, http_code: int, message: str) -> AQLQueryExecuteError:
+    """The exception python-arango raises for a failed AQL query, built from
+    real Response/Request objects so its ``error_code`` is read the same way."""
+    body = {"error": True, "errorNum": error_code, "errorMessage": message, "code": http_code}
+    resp = Response(
+        method="post",
+        url="http://localhost:8529/_api/cursor",
+        headers={},
+        status_code=http_code,
+        status_text="",
+        raw_body=json.dumps(body),
+    )
+    resp.body = body
+    resp.error_code = error_code
+    resp.error_message = message
+    return AQLQueryExecuteError(resp, Request(method="post", endpoint="/_api/cursor"))
+
+
+class TestScanFailureLogging:
+    """A probe killed at max_runtime is expected (INFO); any other failure
+    means resolution is silently broken, so it is a WARNING."""
+
+    @staticmethod
+    def _records(movies_mapping, exc: Exception, caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+        def responder(aql: str, bind_vars: dict[str, Any]):
+            raise exc
+
+        with caplog.at_level(logging.INFO, logger="arango_cypher.nl2cypher.entity_resolution"):
+            assert EntityResolver(db=_FakeDb(responder), mapping=movies_mapping).resolve('find "Matrx"') == []
+        return [r for r in caplog.records if "scan failed" in r.getMessage()]
+
+    def test_a_probe_killed_at_max_runtime_is_info(self, movies_mapping, caplog) -> None:
+        records = self._records(movies_mapping, _aql_error(1500, 410, "query killed"), caplog)
+        assert records
+        assert {r.levelno for r in records} == {logging.INFO}
+
+    def test_a_query_the_server_rejects_is_a_warning(self, movies_mapping, caplog) -> None:
+        exc = _aql_error(1552, 400, "bind parameter 'm' was not declared in the query")
+        records = self._records(movies_mapping, exc, caplog)
+        assert records
+        assert {r.levelno for r in records} == {logging.WARNING}
+
+    def test_a_missing_collection_is_a_warning(self, movies_mapping, caplog) -> None:
+        exc = _aql_error(1203, 404, "collection or view not found: movies")
+        records = self._records(movies_mapping, exc, caplog)
+        assert {r.levelno for r in records} == {logging.WARNING}
+
+    def test_a_failure_with_no_arango_error_code_is_a_warning(self, movies_mapping, caplog) -> None:
+        records = self._records(movies_mapping, ConnectionError("connection refused"), caplog)
+        assert {r.levelno for r in records} == {logging.WARNING}
 
 
 class TestFuzzyScoring:

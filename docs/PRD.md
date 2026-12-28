@@ -1639,7 +1639,11 @@ The pipeline implements the SOTA Text2Cypher reference architecture
   resolution tells the model which label to use; a strictly better match on
   another label still wins. Role-aware (identifier/name first), exact-first two-pass
   collection scans for performance on large collections, and `alt_labels` guidance
-  for ambiguous types.
+  for ambiguous types. Each probe has a server-side time limit; a probe killed
+  at that limit counts as no match and is logged at INFO, while any other
+  failed probe (a query the server rejects, a missing collection, a lost
+  connection) is logged as a WARNING, because resolution is then silently
+  broken.
 - **Execution-grounded validation (WP-25.3)** — translated AQL is run through
   `_api/explain` in a self-healing retry loop; semantic errors (missing
   collections, unbound vars) feed back into the next prompt.
