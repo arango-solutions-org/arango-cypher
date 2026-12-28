@@ -618,7 +618,7 @@ export default function App() {
     error: string | null;
   }>({ collection: null, source: null, error: null });
 
-  // Named-graph scoping (PRD §17). The catalog of named graphs in the
+  // Named-graph scoping (PRD §7.4). The catalog of named graphs in the
   // connected database, the currently-bound scope (null = all
   // collections), and the last fetch error. Unlike tenancy, named graphs
   // can be listed immediately after connect (a single `db.graphs()` call),

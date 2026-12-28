@@ -294,6 +294,8 @@ Endpoint families (all under `arango_cypher.service`):
 - **Connection & session** — `POST /connect`, `POST /disconnect`,
   `GET /connections`, `GET /connect/defaults`, `GET`/`POST /connect/platform`,
   `GET /connect/platform/diagnostics` (§13, platform sessions).
+  `GET /graphs` lists the database's named graphs and `POST /session/graph`
+  binds or clears the session's graph scope (§7.4).
   `POST /connect` refuses a cloud-metadata target (169.254.169.254,
   100.100.100.200, `fd00:ec2::254`, `metadata.google.internal`, …) with a
   400, and in `ARANGO_CYPHER_PUBLIC_MODE` a private, loopback or link-local
@@ -331,7 +333,9 @@ Endpoint families (all under `arango_cypher.service`):
   `cached_tokens` for cost telemetry).
 - **Schema** — `GET /schema/introspect`, `GET /schema/status`,
   `POST /schema/invalidate-cache`, `POST /schema/force-reacquire`,
-  `GET /schema/statistics`, `POST /schema/index/create`. Schema warnings are
+  `GET /schema/statistics`, `POST /schema/index/create`, and
+  `GET /schema/summary` (the entities and relationships of a supplied mapping,
+  for the mapping graph view). Schema warnings are
   returned as `{code, message, severity}` (`install_hint` when there is one),
   whatever form the analyzer reported them in, with a code specific to each
   message (clients dismiss by code); `severity: "info"` marks notes
@@ -341,8 +345,12 @@ Endpoint families (all under `arango_cypher.service`):
 - **Corrections (local learning)** — `POST|GET|DELETE /corrections` (Cypher→AQL;
   always needs a session, and sees only the caller's own corrections),
   `POST|GET|DELETE /nl-corrections` (NL→Cypher).
-- **Multi-tenant** — `GET /tenants[?collection=…]`; `tenant_context` field on the
-  NL routes; `safe_execute`/EXPLAIN validation on every execute path.
+- **Multi-tenant** — `GET /tenants[?collection=…]` (a `Tenant` collection) and
+  `POST /tenants/discover` (from the mapping, including tenants that exist only
+  as a denormalised field on scoped collections); `POST /session/tenant` binds
+  or clears the session's tenant after schema analysis, without reconnecting;
+  `tenant_context` field on the NL routes; `safe_execute`/EXPLAIN validation on
+  every execute path.
 - **Agentic tools** — `GET /tools/schemas`, `POST /tools/call`.
 
 Rate limits are per-minute in-memory token buckets, answered with a 429 when
@@ -582,6 +590,34 @@ database through `hide_service_collections`
 (`arango_cypher/service_collections.py`), whose `collections()` leaves them
 out, because the analyzer itself skips only `_` system collections (issue #19;
 mirrors arango-sparql-py's `schema/acquire.py`).
+
+### 7.4 Named-graph scoping (optional)
+
+A database often holds collections from unrelated sources (a GraphRAG import,
+analytics write-back, application collections) beside the graph the user means
+to query. A session MAY be scoped to one ArangoDB named graph, whose edge
+definitions and orphan collections name the collections that matter:
+
+- **Default: no scope.** Every collection is considered, as before scoping
+  existed.
+- **Scoped.** The mapping, and so the NL schema context, translation and
+  execution, covers only the graph's collections (`graph_collections`).
+- **Per session, after connect.** `GET /graphs` lists each named graph with its
+  edge definitions, vertex and orphan collections and `collectionCount`
+  (`{"graphs": []}` when there are none). `POST /session/graph` with
+  `{graphName}` binds an existing graph (404 `unknown_graph` otherwise), and
+  `{graphName: null}` clears the scope; it returns `{graph_name, bound}`.
+  `/schema/introspect`, `/schema/statistics`, `/schema/invalidate-cache` and
+  `/schema/force-reacquire` read the session's graph.
+- **A filtered view, not a second analysis.** The analyzer reads the whole
+  database; a scoped mapping is that bundle filtered to the graph's
+  collections (`_filter_bundle_to_graph`), and a scoped cache miss is derived
+  from the cached whole-database bundle (`read_cached_mapping`). Each graph and
+  the unscoped view have their own cache slot in both tiers
+  (`<key>::graph::<name>`, `_graph_scoped_cache_key`). Fingerprints stay
+  whole-database, so a change outside the graph re-filters a scoped bundle.
+- The Workbench offers the scope as a toolbar selector, hidden when the
+  database has no named graphs, remembered per server and database.
 
 ---
 
@@ -1854,8 +1890,9 @@ security review, ongoing) live in
   fixes ten scenarios and breaks nine; the per-scenario ledger diff makes every
   state change reviewable. Regenerate with
   `./.venv/bin/python tests/tck/ledger.py --write`. Passing outcomes are
-  `translatable` and `correct_rejection` — never "translates" alone, since 690
-  scenarios are negative tests where translating is the defect.
+  `translatable` and `correct_rejection` — never "translates" alone, since the
+  TCK's negative tests (scenarios that expect an error) are ones where
+  translating is the defect.
 - **Execution ratchet** — translatability is an upper bound, not conformance.
   [`tests/tck/execution_ledger.tsv`](../tests/tck/execution_ledger.tsv) records,
   per scenario, whether it returned the TCK's expected rows (or its expected
@@ -1876,10 +1913,11 @@ security review, ongoing) live in
   `tck-coverage.yml` weekly/manual, publishing translation and live-execution
   metrics while running the Neo4j cross-validation suites.
 
-Engineering rules enforced repo-wide (see `.cursor/rules/`): read-before-write,
-test-what-you-touch, verify-before-done, incremental-over-atomic,
-comprehensiveness-over-simplification, wiring-over-deletion, modularity (source
-files ≤ 1500 lines), and checkpoint-regularly.
+Engineering rules enforced repo-wide (see `.cursor/rules/` and `AGENTS.md`):
+read-before-write, surface-dont-guess, test-what-you-touch, verify-before-done,
+incremental-over-atomic, comprehensiveness-over-simplification,
+wiring-over-deletion, modularity (source files ≤ 1500 lines), mock fidelity
+(`AGENTS.md`), fix-upstream-dont-fork, and checkpoint-regularly.
 
 ### 12.1 LDBC SNB benchmark (validation + performance)
 

@@ -177,7 +177,7 @@ class _Session:
         self.tenant_id = tenant_id
         self.tenant_key = tenant_key
         self.is_admin = is_admin
-        # Optional named-graph scoping (PRD §17): when set, mapping-consuming
+        # Optional named-graph scoping (PRD §7.4): when set, mapping-consuming
         # endpoints restrict introspection to this graph's collections.
         self.graph_name = graph_name
         self.platform_token = platform_token

@@ -10,7 +10,7 @@ interface Props {
   error?: string | null;
 }
 
-// Optional named-graph scope selector (PRD §17). A database may hold
+// Optional named-graph scope selector (PRD §7.4). A database may hold
 // collections from many unrelated sources (GraphRAG imports, analytics
 // result collections, app-control collections, the schema cache); scoping
 // the session to a named graph restricts introspection — and therefore

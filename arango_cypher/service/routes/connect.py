@@ -489,7 +489,7 @@ def bind_session_tenant(
 def list_graphs(session: _Session = Depends(_get_session)):
     """List the connected database's named graphs and their collections.
 
-    Used by the UI's named-graph scope selector (PRD §17). Each entry carries
+    Used by the UI's named-graph scope selector (PRD §7.4). Each entry carries
     the graph's edge definitions plus the flattened vertex / orphan collection
     lists and a ``collectionCount`` so the picker can show "scope to N
     collections" without a second round-trip. Returns ``{"graphs": []}`` cleanly
@@ -543,7 +543,7 @@ def bind_session_graph(
     req: BindGraphRequest,
     session: _Session = Depends(_get_session),
 ):
-    """Bind (or clear) the active session's named-graph scope (PRD §17).
+    """Bind (or clear) the active session's named-graph scope (PRD §7.4).
 
     ``graphName`` of ``None`` clears the binding ("all collections" mode);
     otherwise it must name an existing graph in the connected database

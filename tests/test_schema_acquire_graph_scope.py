@@ -1,5 +1,5 @@
 """Tests for optional named-graph scoping in the schema-acquisition layer
-(PRD §17).
+(PRD §7.4).
 
 Covers the three acquire-layer primitives:
 
