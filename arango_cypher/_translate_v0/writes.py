@@ -18,10 +18,11 @@ from typing import Any
 from arango_query_core import AqlQuery, CoreError, MappingResolver
 
 from .._antlr.CypherParser import CypherParser
-from .label_tests import label_write, shared_label_fields
+from .label_tests import label_write, writable_label_fields
 from .literals import _aql_string_literal
 from .naming import _strip_label_backticks
 from .property_writes import PropertyOp, PropertyWrites, StoredWrite
+from .scopes import pattern_labels
 from .state import _active_resolver
 from .unwind import unwind_source
 
@@ -56,7 +57,6 @@ def _property_writes(
     """
     writes = PropertyWrites()
     resolver = _active_resolver.get()
-    label_fields = shared_label_fields(resolver.bundle.physical_mapping) if resolver is not None else None
 
     def value_of(expr: Any) -> str:
         value = _compile_expression(expr, bind_vars)
@@ -89,10 +89,14 @@ def _property_writes(
                 else:
                     writes.add(var, PropertyOp("remove", name=name, key=_aql_string_literal(name)))
                 continue
-            if item.oC_NodeLabels() is not None and item.oC_Variable() is not None and label_fields:
+            label_fields = None
+            if item.oC_NodeLabels() is not None and item.oC_Variable() is not None:
+                name = item.oC_Variable().getText().strip()
+                label_fields = writable_label_fields(pattern_labels(name, clause), resolver)
+            if label_fields is not None:
                 # SET n:L / REMOVE n:L where the mapping stores several labels
                 # per node (label_tests): a patch of the labels and type fields.
-                var = target_of(item.oC_Variable().getText().strip())
+                var = target_of(name)
                 labels = [
                     _strip_label_backticks(nl.oC_LabelName().getText().strip())
                     for nl in item.oC_NodeLabels().oC_NodeLabel()
