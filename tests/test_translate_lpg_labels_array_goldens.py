@@ -9,6 +9,7 @@ Graph9, Set1–Set6, Create1–Create6).
 from __future__ import annotations
 
 import pytest
+from arango_query_core import CoreError, MappingBundle
 
 from arango_cypher import translate
 from tests.helpers.mapping_fixtures import mapping_bundle_for
@@ -99,3 +100,53 @@ def test_keys_hides_fields_only_of_stored_documents():
 def test_keys_of_a_literal_map_folds_to_every_key():
     out = translate("RETURN keys({a: 1, type: 2}) AS k", mapping=mapping_bundle_for("lpg"))
     assert out.bind_vars["cv0"] == ["a", "type"]
+
+
+def _mixed_mapping():
+    """One collection whose type field holds a list of labels (as the analyzer maps
+    it from 0.26) beside one with a text type field and one per-collection entity."""
+    return MappingBundle(
+        conceptual_schema={"entities": [], "relationships": []},
+        physical_mapping={
+            "entities": {
+                "Person": {
+                    "style": "LABEL",
+                    "collectionName": "nodes",
+                    "typeField": "labels",
+                    "typeValue": "Person",
+                    "labelsField": "labels",
+                },
+                "Alpha": {
+                    "style": "LABEL",
+                    "collectionName": "things",
+                    "typeField": "type",
+                    "typeValue": "Alpha",
+                },
+                "User": {"style": "COLLECTION", "collectionName": "users"},
+            },
+            "relationships": {},
+        },
+        metadata={},
+    )
+
+
+@pytest.mark.parametrize("verb", ["SET", "REMOVE"])
+def test_a_label_write_patches_the_list_once_when_it_is_the_type_field(verb):
+    aql = translate(f"MATCH (n:Person) {verb} n:Customer", mapping=_mixed_mapping()).aql
+    assert aql.count('"labels":') == 1
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "MATCH (n:Alpha) SET n:Beta",
+        "MATCH (n:Alpha) REMOVE n:Alpha",
+        "MATCH (n:User) SET n:Admin",
+        "MATCH (n:Alpha) WITH n AS m SET m:Beta",
+        "MERGE (n:Alpha {name: 'a'}) ON MATCH SET n:Beta",
+    ],
+)
+def test_a_label_write_is_refused_where_the_node_stores_no_label_list(query):
+    """Another collection's labels array used to be written here: an attribute no label test reads."""
+    with pytest.raises(CoreError, match="label"):
+        translate(query, mapping=_mixed_mapping())

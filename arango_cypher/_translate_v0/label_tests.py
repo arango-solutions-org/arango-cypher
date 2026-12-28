@@ -15,10 +15,13 @@ Without ``labelsField`` the test is the type field alone, as before.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
+from arango_query_core import CoreError, MappingResolver
+
 from .literals import _aql_string_literal
-from .naming import _pick_bind_key
+from .naming import _pick_bind_key, _strip_label_backticks
 
 
 def labels_field(emap: dict[str, Any] | None) -> str | None:
@@ -39,16 +42,35 @@ def bind_value(base: str, value: Any, bind_vars: dict[str, Any]) -> str:
     return key
 
 
-def shared_label_fields(physical_mapping: dict[str, Any] | None) -> tuple[str, str] | None:
-    """``(typeField, labelsField)`` when every ``LABEL`` entity that names a
-    labels field shares both fields, else ``None``."""
-    specs = [
-        e
-        for e in ((physical_mapping or {}).get("entities") or {}).values()
-        if isinstance(e, dict) and labels_field(e) is not None
-    ]
-    pairs = {(e.get("typeField") or "type", e["labelsField"]) for e in specs}
-    return next(iter(pairs)) if len(pairs) == 1 else None
+def writable_label_fields(labels: list[str], resolver: MappingResolver | None) -> tuple[str, str] | None:
+    """``(typeField, labelsField)`` a label write on a node may patch, else ``None``.
+
+    *labels* are the ones the query gives the node; without any it could be a
+    node of every entity. Each entity it could be must name the same two
+    fields: a mapping can hold one collection with a labels array beside others
+    without, where the patch would add an attribute no label test reads.
+    """
+    if resolver is None:
+        return None
+    specs: list[Any] = []
+    for label in labels:
+        try:
+            specs.append(resolver.resolve_entity(_strip_label_backticks(label)))
+        except CoreError:
+            continue  # a label no node has yet
+    concrete = _concrete(specs)
+    if not concrete:
+        concrete = _concrete(((resolver.bundle.physical_mapping or {}).get("entities") or {}).values())
+    pairs = {(e.get("typeField") or "type", labels_field(e)) for e in concrete}
+    if len(pairs) != 1:
+        return None
+    type_field, lf = next(iter(pairs))
+    return (type_field, lf) if lf is not None else None
+
+
+def _concrete(specs: Iterable[Any]) -> list[dict[str, Any]]:
+    """The entities that store documents: a supertype's nodes are its members'."""
+    return [e for e in specs if isinstance(e, dict) and e.get("style") not in ("MULTI_LABEL", "UNION")]
 
 
 def label_write(var: str, labels: list[str], *, add: bool, fields: tuple[str, str]) -> str:
@@ -73,7 +95,9 @@ def label_write_entries(var: str, labels: list[str], *, add: bool, fields: tuple
     else:
         new_labels = f"{current}[* FILTER CURRENT NOT IN {names}]"
         new_type = f"({tf} IN {names} ? FIRST({new_labels}) : {tf})"
-    return [f"{_lit(fields[1])}: {new_labels}", f"{_lit(fields[0])}: {new_type}"]
+    entries = [f"{_lit(fields[1])}: {new_labels}", f"{_lit(fields[0])}: {new_type}"]
+    # A type field that holds the list itself is written once, as the list.
+    return entries[:1] if fields[0] == fields[1] else entries
 
 
 def _lit(name: str) -> str:
