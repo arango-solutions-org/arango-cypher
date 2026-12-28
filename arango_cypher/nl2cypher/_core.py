@@ -646,6 +646,9 @@ class PromptBuilder:
             "guesses:",
             "- Use the EXACT label shown as the node label (e.g. `(a:ORG)`), not "
             "a different or more specific label.",
+            "- A line marked VALUE ONLY corrects the spelling of a value found "
+            "under a label the question does not ask about: keep the labels the "
+            "question asks about, and use only the corrected value.",
             "- Filter on the EXACT property and value shown "
             '(e.g. `WHERE a.name == "cinf"` or `(a {name: "cinf"})`).',
             "- Do NOT invent, expand, or 'correct' the value (never turn "

@@ -1637,7 +1637,12 @@ The pipeline implements the SOTA Text2Cypher reference architecture
   (`Customer.country` and `Supplier.country` both hold "Germany"), the label the
   question names wins ("Show suppliers from Germny" → `Supplier`), because the
   resolution tells the model which label to use; a strictly better match on
-  another label still wins. Role-aware (identifier/name first), exact-first two-pass
+  another label still wins. When the question names labels and the only match
+  is on another one (no supplier is in Germany, so "Germny" matches only
+  `Customer.country`), the resolution is rendered as a correction of the value
+  only, marked `VALUE ONLY`: the model keeps the labels the question asks about
+  and uses the corrected value, rather than switching to the label that holds
+  it (issue #33). Role-aware (identifier/name first), exact-first two-pass
   collection scans for performance on large collections, and `alt_labels` guidance
   for ambiguous types.
 - **Execution-grounded validation (WP-25.3)** — translated AQL is run through

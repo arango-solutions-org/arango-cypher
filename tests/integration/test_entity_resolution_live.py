@@ -57,6 +57,7 @@ def shop_db(db: Any) -> Iterator[Any]:
         [
             {"companyName": "Alfreds Futterkiste", "country": "Germany"},
             {"companyName": "Around the Horn", "country": "UK"},
+            {"companyName": "Hanari Carnes", "country": "Brazil"},
         ]
     )
     db.create_collection("suppliers").insert_many(
@@ -119,3 +120,20 @@ def test_a_value_two_labels_hold_resolves_on_the_label_the_question_names(
     # Both collections hold "Germany", so both match equally; without the
     # question's label the first label in the mapping (Customer) would win.
     assert resolve(shop_db, question, caplog, mapping=shop_mapping()) == [(label, "country", "Germany")]
+
+
+def test_a_match_only_on_a_label_the_question_does_not_name_is_value_only(
+    shop_db: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    # No supplier is in Brazil; the only stored "Brazil" is a customer's. The
+    # spelling is corrected, but the prompt must not send the model to Customer.
+    with caplog.at_level(logging.INFO, logger="arango_cypher.nl2cypher.entity_resolution"):
+        resolver = EntityResolver(db=shop_db, mapping=shop_mapping())
+        hits = resolver.resolve("Show suppliers from Brazl")
+    assert not [r.getMessage() for r in caplog.records if "scan failed" in r.getMessage()]
+    assert [(h.label, h.property, h.value, h.question_labels) for h in hits] == [
+        ("Customer", "country", "Brazil", ("Supplier",))
+    ]
+    [line] = resolver.format_prompt_section(hits)
+    assert "VALUE ONLY" in line
+    assert "Customer.country =" not in line
