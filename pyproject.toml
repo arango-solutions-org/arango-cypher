@@ -105,7 +105,15 @@ analyzer = [
   # finds foreign-key targets behind a name prefix, and adds opt-in allowed
   # values and relational column-to-property references. Of the five symbols,
   # only analyze_physical_schema changed: two new optional keywords.
-  "arangodb-schema-analyzer>=0.14.1,<0.24.0",
+  # Ceiling <0.27.0 (2026-12-28, raised together with arango-sparql-py): 0.24
+  # stamps the analyzer's version on each result and keeps a renamed label's raw
+  # value as an alias; 0.25 samples at random on ArangoDB 4.0; 0.26 sets
+  # `labelsField` on entities whose type field holds a list (every label test on
+  # them matched nothing before) and 0.26.1 marks an entity tied to a tenant only
+  # through relationships `tenant_scoped` (was `global`, so the tenant guardrail
+  # let a query for it through). Of the five symbols, only
+  # analyze_physical_schema changed: optional keywords (checked on 0.26.1).
+  "arangodb-schema-analyzer>=0.14.1,<0.27.0",
 ]
 service = [
   # Headless service installs (ServiceMaker / Container Manager /

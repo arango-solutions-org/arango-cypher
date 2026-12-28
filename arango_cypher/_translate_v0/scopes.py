@@ -55,6 +55,24 @@ def outer_bound_names(ctx: Any) -> set[str]:
     return names
 
 
+def pattern_labels(name: str, ctx: Any) -> list[str]:
+    """The labels the patterns of the statement around *ctx* give the variable *name*."""
+    labels: list[str] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, CypherParser.OC_NodePatternContext):
+            var = node.oC_Variable()
+            if var is not None and var.getText().strip() == name and node.oC_NodeLabels() is not None:
+                labels.extend(
+                    nl.oC_LabelName().getText().strip() for nl in node.oC_NodeLabels().oC_NodeLabel()
+                )
+        for i in range(node.getChildCount() if hasattr(node, "getChildCount") else 0):
+            walk(node.getChild(i))
+
+    walk(_statement_root(ctx))
+    return list(dict.fromkeys(labels))
+
+
 def is_referenced(name: str, declaration: Any) -> bool:
     """Whether the statement around *declaration* names *name* anywhere else."""
 

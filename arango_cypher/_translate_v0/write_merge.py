@@ -8,7 +8,7 @@ from typing import Any
 from arango_query_core import AqlQuery, CoreError, MappingResolver
 
 from .._antlr.CypherParser import CypherParser
-from .label_tests import label_write_entries, shared_label_fields
+from .label_tests import label_write_entries, writable_label_fields
 from .literals import _aql_string_literal
 from .merge_bindings import endpoint_action_lines, merge_path_line, refuse_stale_endpoint_return
 from .merge_docs import MapAction, insert_document, update_clause, upsert_options
@@ -216,7 +216,7 @@ def _extract_merge_actions(
         else ("", [])
     )
     resolver = _active_resolver.get()
-    label_fields = shared_label_fields(resolver.bundle.physical_mapping) if resolver is not None else None
+    label_fields = writable_label_fields(merged_labels, resolver)
     # What an ON CREATE / ON MATCH item may write: the pattern's variables
     # and the query's.
     visible = outer_bound_names(merge_ctx) | _declared_names(merge_ctx.oC_PatternPart())
