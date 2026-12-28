@@ -14,7 +14,7 @@ alwaysApply: true
 | Source code | 1500 | Split into multiple files |
 | Test files | 2000 | Split by test category |
 | Config files | 500 | Use includes/imports |
-| Documentation | 1000 | Split into sections |
+| Documentation | 1000 | Split into sections (exempt: the PRDs and plans `AGENTS.md` names under "Source of truth", `docs/ldbc_benchmark_plan.md`, the historical `docs/agent_prompts*.md`, and `docs/manuals/`) |
 
 ### Signs a File Needs Splitting
 - Can't find things without search
@@ -26,7 +26,8 @@ alwaysApply: true
 | File Type | Goes In | NOT In |
 | --- | --- | --- |
 | Shared types | Core/types module | Random location |
-| Tests | Next to source file | Separate `tests/` folder (except E2E) |
+| Python tests | `tests/` (integration tests in `tests/integration/`) | Beside the module in `arango_cypher/` |
+| UI tests | Beside their component in `ui/src/` (`*.test.ts(x)`, vitest) | A separate folder |
 | Configs | `configs/` | Root directory |
 | Scripts | `scripts/` | Root directory |
 

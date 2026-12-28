@@ -26,12 +26,11 @@ go test -race ./...      # Race conditions?
 golangci-lint run ./...  # Lint issues?
 ```
 
-### For Frontend Code
+### For the UI (run in `ui/`)
 ```bash
-npm run type-check   # TypeScript compiles?
+npm run build        # TypeScript compiles (tsc -b) and the production build works?
 npm run lint         # Lint passes?
-npm run test         # Tests pass?
-npm run build        # Production build works?
+npm run test         # Tests pass? (vitest)
 ```
 
 ## The "Done" Checklist

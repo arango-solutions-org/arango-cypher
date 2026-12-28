@@ -159,9 +159,9 @@ acceptable.
 
 ### Verify before claiming done
 If you didn't run it, you didn't ship it. Before saying work is complete: build
-it, test it, actually exercise the changed path, and look at the output. Frontend:
-`npm run type-check`, `lint`, `test`, `build`. Backend: the test suite, `ruff`,
-`mypy`. Claiming "I've implemented X" without verifying X works is not a mistake,
+it, test it, actually exercise the changed path, and look at the output. UI (in
+`ui/`): `npm run build` (runs `tsc -b`, so it is also the type check), `lint`,
+`test`. Backend: the test suite, `ruff`, `mypy`. Claiming "I've implemented X" without verifying X works is not a mistake,
 it's a false statement.
 
 ### Comprehensiveness over simplification
@@ -189,9 +189,12 @@ passing lint check on a broken feature is a failure.
 
 ### Modularity and structure
 Everything has a place. Size limits: source 1500 lines, tests 2000, config 500,
-docs 1000 — past that, split. Split also when you cannot find things without
+docs 1000 (exempt: the PRDs and plans named under "Source of truth",
+`docs/ldbc_benchmark_plan.md`, the historical `docs/agent_prompts*.md`, and the
+reference manuals in `docs/manuals/`) — past that, split. Split also when you cannot find things without
 searching or the file holds unrelated concerns. Placement: shared types in the
-core/types module, tests beside their source (except E2E), configs in `configs/`,
+core/types module, Python tests under `tests/` (not beside the module), UI tests
+beside their component in `ui/src/` (`*.test.ts(x)`), configs in `configs/`,
 scripts in `scripts/` — not the repo root. Each module should have one
 responsibility, a minimal public API, hidden internals, and be independently
 testable. A new developer should be able to find any file from what it does,
@@ -206,7 +209,8 @@ the test reads it, and never use `any` to make a mock "flexible" — that disabl
 the safety net. This rule exists because of a real bug: a mocked `ApiError` took
 `(status, message)` while the real class takes `(status, body)`; every test was
 internally consistent, CI was green, and the error-handling assertions proved
-nothing. Jest specifics are in `frontend/AGENTS.md`.
+nothing. The UI's tests use vitest (`ui/`); in Python, the fakes in `tests/helpers/`
+(for example `fake_arango.py`) must mirror python-arango's signatures.
 
 ### Checkpoint regularly
 Commit early, push often; large uncommitted changesets are disasters waiting to

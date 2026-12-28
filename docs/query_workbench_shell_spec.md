@@ -28,14 +28,15 @@ supplies a small set of language bindings (see §9 and each repo's addendum).
    `localStorage`-persisted preference pattern, and the results panel already in
    these apps are the building blocks.
 6. **No native dialogs.** Never `window.confirm/alert/prompt`. Use inline
-   affordances, in-app overlays, and toasts. (Consistent with each repo's
-   `ui-architecture` rule §18.)
+   affordances, in-app overlays, and toasts. (The workspace apps' shared UI
+   rule says the same for destructive actions.)
 
-> **Conscious divergence:** `ui-architecture.mdc` §8 prefers zones that are
-> "resizable, never collapsed to zero." A focused query tool benefits from
+> **Conscious divergence:** the workspace apps' shared UI rule prefers zones that
+> are "resizable, never collapsed to zero." A focused query tool benefits from
 > progressive disclosure instead, so this shell *does* allow closing the editor
 > and schema panels. This is a deliberate, documented exception scoped to the
-> query workbench; §18 (no native dialogs) and the resize ergonomics still hold.
+> query workbench; no native dialogs and the resize ergonomics still hold. That
+> rule describes an object-centric workspace app and is not carried in this repo.
 
 ---
 
