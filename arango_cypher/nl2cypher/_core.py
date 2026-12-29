@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
+from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1199,9 +1201,19 @@ _DEFAULT_FEWSHOT_INDEX: FewShotIndex | None = None
 _DEFAULT_FEWSHOT_RESOLVED = False
 _DEFAULT_FEWSHOT_INVALIDATION_REGISTERED = False
 
+#: How many users' few-shot indexes stay built at once. Each holds the seed
+#: examples plus one user's NL corrections; the least recently used is dropped
+#: first and rebuilt on that user's next request.
+OWNER_FEWSHOT_CACHE_SIZE = 64
+_OWNER_FEWSHOT_INDEXES: OrderedDict[str, FewShotIndex | None] = OrderedDict()
+_OWNER_FEWSHOT_LOCK = threading.Lock()
+#: Bumped by every invalidation, so an index built from corrections read
+#: before a write is not cached after it.
+_OWNER_FEWSHOT_GENERATION = 0
+
 
 def _invalidate_default_fewshot_index() -> None:
-    """Drop the cached process-wide FewShotIndex.
+    """Drop the cached FewShotIndexes: the seed index and every user's.
 
     Wired into :mod:`arango_cypher.nl_corrections` via
     :func:`register_invalidation_listener` so every saved / deleted NL
@@ -1209,9 +1221,12 @@ def _invalidate_default_fewshot_index() -> None:
     exposed for tests and external callers that want to force a refresh
     after mutating the corpus files directly.
     """
-    global _DEFAULT_FEWSHOT_INDEX, _DEFAULT_FEWSHOT_RESOLVED
+    global _DEFAULT_FEWSHOT_INDEX, _DEFAULT_FEWSHOT_RESOLVED, _OWNER_FEWSHOT_GENERATION
     _DEFAULT_FEWSHOT_INDEX = None
     _DEFAULT_FEWSHOT_RESOLVED = False
+    with _OWNER_FEWSHOT_LOCK:
+        _OWNER_FEWSHOT_INDEXES.clear()
+        _OWNER_FEWSHOT_GENERATION += 1
 
 
 def _ensure_nl_corrections_listener() -> None:
@@ -1270,19 +1285,31 @@ class _NoExamplesRetriever:
         return []
 
 
+def _index_over(examples: list[tuple[str, str]]) -> FewShotIndex | None:
+    """A BM25 FewShotIndex over *examples*, or ``None`` when there are none.
+    Without ``rank_bm25`` the index finds no example rather than failing."""
+    if not examples:
+        return None
+    from arango_query_core.nl.fewshot import BM25Retriever, FewShotIndex, Retriever
+
+    try:
+        retriever: Retriever = BM25Retriever(examples)
+    except ImportError as exc:
+        logger.info("rank_bm25 not installed; FewShotIndex degrades to no-op: %s", exc)
+        retriever = _NoExamplesRetriever()
+    return FewShotIndex(retriever, examples=examples)
+
+
 def _get_default_fewshot_index() -> FewShotIndex | None:
-    """Lazily build the default FewShotIndex from shipped corpora + user
-    corrections.
+    """Lazily build the process-wide FewShotIndex from the shipped corpora.
 
-    Seed examples from ``arango_cypher/nl2cypher/corpora/*.yml`` are
-    loaded first; approved ``(question, cypher)`` pairs from the
-    :mod:`arango_cypher.nl_corrections` store are appended afterward,
-    so a user's correction wins ties against a seed example with the
-    same BM25 score.
+    Seed examples come from ``arango_cypher/nl2cypher/corpora/*.yml`` and
+    any generated banks (:data:`FEWSHOT_BANKS_ENV`). It holds no user's NL
+    corrections: a request that knows its user gets
+    :func:`fewshot_index_for_owner` instead, which adds that user's own.
 
-    Returns ``None`` if ``rank_bm25`` is unavailable or both the corpora
-    and the corrections store are empty. Caller falls back to a
-    zero-shot prompt in that case.
+    Returns ``None`` if ``rank_bm25`` is unavailable or the corpora are
+    empty. Caller falls back to a zero-shot prompt in that case.
     """
     global _DEFAULT_FEWSHOT_INDEX, _DEFAULT_FEWSHOT_RESOLVED
 
@@ -1292,39 +1319,62 @@ def _get_default_fewshot_index() -> FewShotIndex | None:
         return _DEFAULT_FEWSHOT_INDEX
     _DEFAULT_FEWSHOT_RESOLVED = True
     try:
-        from pathlib import Path
-
-        from arango_query_core.nl.fewshot import BM25Retriever, FewShotIndex, Retriever
+        from arango_query_core.nl.fewshot import FewShotIndex
 
         corpora_dir = Path(__file__).parent / "corpora"
         paths = sorted(corpora_dir.glob("*.yml")) + _generated_bank_paths()
 
         seed_index = FewShotIndex.from_corpus_files(paths) if paths else None
         seed_examples: list[tuple[str, str]] = list(seed_index.examples) if seed_index is not None else []
-
-        correction_examples: list[tuple[str, str]] = []
-        try:
-            from arango_cypher import nl_corrections as _nlc
-
-            correction_examples = _nlc.all_examples()
-        except Exception as exc:
-            logger.info("nl_corrections load failed (ignored): %s", exc)
-
-        combined = seed_examples + correction_examples
-        if not combined:
-            _DEFAULT_FEWSHOT_INDEX = None
-            return None
-
-        try:
-            retriever: Retriever = BM25Retriever(combined)
-        except ImportError as exc:
-            logger.info("rank_bm25 not installed; FewShotIndex degrades to no-op: %s", exc)
-            retriever = _NoExamplesRetriever()
-        _DEFAULT_FEWSHOT_INDEX = FewShotIndex(retriever, examples=combined)
+        _DEFAULT_FEWSHOT_INDEX = _index_over(seed_examples)
     except Exception as exc:
         logger.info("FewShotIndex initialization failed: %s", exc)
         _DEFAULT_FEWSHOT_INDEX = None
     return _DEFAULT_FEWSHOT_INDEX
+
+
+def fewshot_index_for_owner(owner: str) -> FewShotIndex | None:
+    """The FewShotIndex for one user: the seed examples, then the approved
+    ``(question, cypher)`` pairs *owner* saved in
+    :mod:`arango_cypher.nl_corrections`.
+
+    The user's pairs come after the seeds, so their correction wins ties
+    against a seed example with the same BM25 score. No other user's pair is
+    in it. An empty *owner* (no session, or one whose user cannot be told)
+    gets the seed index alone, as does an owner with no corrections. Built
+    indexes are cached per owner (:data:`OWNER_FEWSHOT_CACHE_SIZE`) and
+    dropped on every NL-correction write.
+    """
+    seed = _get_default_fewshot_index()
+    if not owner:
+        return seed
+    with _OWNER_FEWSHOT_LOCK:
+        if owner in _OWNER_FEWSHOT_INDEXES:
+            _OWNER_FEWSHOT_INDEXES.move_to_end(owner)
+            return _OWNER_FEWSHOT_INDEXES[owner]
+        generation = _OWNER_FEWSHOT_GENERATION
+    try:
+        from arango_cypher import nl_corrections as _nlc
+
+        corrections = _nlc.all_examples(owner=owner)
+    except Exception as exc:
+        # Not cached: the next request tries the store again.
+        logger.warning("NL corrections could not be read for the few-shot index; seed examples only: %s", exc)
+        return seed
+    index = seed
+    if corrections:
+        try:
+            index = _index_over((list(seed.examples) if seed is not None else []) + corrections)
+        except Exception as exc:
+            logger.warning("few-shot index over a user's NL corrections failed; seed examples only: %s", exc)
+            return seed
+    with _OWNER_FEWSHOT_LOCK:
+        if generation == _OWNER_FEWSHOT_GENERATION:
+            _OWNER_FEWSHOT_INDEXES[owner] = index
+            _OWNER_FEWSHOT_INDEXES.move_to_end(owner)
+            while len(_OWNER_FEWSHOT_INDEXES) > OWNER_FEWSHOT_CACHE_SIZE:
+                _OWNER_FEWSHOT_INDEXES.popitem(last=False)
+    return index
 
 
 # Literal/constant questions ("return hello", 'return "hello"', "return 42")

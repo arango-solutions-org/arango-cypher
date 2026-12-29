@@ -28,7 +28,7 @@ from ...schema_acquire import schema_scope_key
 from ..app import app
 from ..models import CorrectionRequest, NLCorrectionRequest
 from ..observability import log_endpoint_timing
-from ..security import _check_compute_rate_limit, _get_session, _require_session_in_public_mode, _Session
+from ..security import _check_compute_rate_limit, _get_session, _Session
 
 
 def correction_owner(session: _Session | None) -> str:
@@ -153,19 +153,22 @@ def delete_all_corrections(
 @app.post("/nl-corrections", dependencies=[Depends(_check_compute_rate_limit)])
 def save_nl_correction(
     req: NLCorrectionRequest,
-    _auth: _Session | None = Depends(_require_session_in_public_mode),
+    session: _Session = Depends(_get_session),
 ):
-    """Save an approved (NL question → Cypher) pair for few-shot retrieval.
+    """Save an approved (NL question → Cypher) pair for the caller's
+    few-shot retrieval.
 
-    The pair is appended to the BM25 corpus the next time
-    ``POST /nl2cypher`` builds (or rebuilds) its default
-    :class:`FewShotIndex`. The FewShotIndex cache is invalidated
-    synchronously before this endpoint returns, so the improvement takes
-    effect on the very next translation request.
+    The pair joins the BM25 corpus of the caller's own ``POST /nl2cypher``
+    requests (``fewshot_index_for_owner``); no other user's prompt sees it.
+    The FewShotIndex cache is invalidated synchronously before this endpoint
+    returns, so the improvement takes effect on the very next translation
+    request.
     """
+    owner = _require_owner(session)
     t0 = time.perf_counter()
     try:
         row_id = _nl_corrections.save(
+            owner=owner,
             question=req.question,
             cypher=req.cypher,
             mapping=req.mapping or None,
@@ -193,11 +196,12 @@ def save_nl_correction(
 @app.get("/nl-corrections", dependencies=[Depends(_check_compute_rate_limit)])
 def list_nl_corrections(
     limit: int = 100,
-    _auth: _Session | None = Depends(_require_session_in_public_mode),
+    session: _Session = Depends(_get_session),
 ):
-    """List stored NL corrections, most recent first."""
+    """List the caller's NL corrections, most recent first."""
+    owner = _require_owner(session)
     t0 = time.perf_counter()
-    items = _nl_corrections.list_all(limit=limit)
+    items = _nl_corrections.list_all(limit=limit, owner=owner)
     log_endpoint_timing(
         "/nl-corrections",
         round((time.perf_counter() - t0) * 1000, 1),
@@ -224,11 +228,12 @@ def list_nl_corrections(
 @app.delete("/nl-corrections/{correction_id}", dependencies=[Depends(_check_compute_rate_limit)])
 def delete_nl_correction(
     correction_id: int,
-    _auth: _Session | None = Depends(_require_session_in_public_mode),
+    session: _Session = Depends(_get_session),
 ):
-    """Delete a single NL correction."""
+    """Delete one of the caller's NL corrections; 404 when it is not theirs."""
+    owner = _require_owner(session)
     t0 = time.perf_counter()
-    found = _nl_corrections.delete(correction_id)
+    found = _nl_corrections.delete(correction_id, owner=owner)
     log_endpoint_timing(
         "/nl-corrections/{id}",
         round((time.perf_counter() - t0) * 1000, 1),
@@ -243,11 +248,12 @@ def delete_nl_correction(
 
 @app.delete("/nl-corrections", dependencies=[Depends(_check_compute_rate_limit)])
 def delete_all_nl_corrections(
-    _auth: _Session | None = Depends(_require_session_in_public_mode),
+    session: _Session = Depends(_get_session),
 ):
-    """Delete all NL corrections."""
+    """Delete all of the caller's NL corrections."""
+    owner = _require_owner(session)
     t0 = time.perf_counter()
-    count = _nl_corrections.delete_all()
+    count = _nl_corrections.delete_all(owner=owner)
     log_endpoint_timing(
         "/nl-corrections",
         round((time.perf_counter() - t0) * 1000, 1),

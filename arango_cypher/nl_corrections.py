@@ -5,6 +5,14 @@ mapping fingerprint and note. Each saved pair is fed back into the
 :class:`FewShotIndex` so the BM25 retriever can surface it as a
 few-shot example on future similar questions.
 
+Each correction belongs to the user who saved it: its ``owner`` is the
+server, user and database of that user's session
+(:func:`arango_cypher.schema_acquire.schema_scope_key`), as in
+:mod:`arango_cypher.corrections`. Listings, deletes and the examples fed to
+the few-shot retriever see only the owner's own, so a pair one user saved
+never steers another user's prompt. Rows from before owners were recorded
+have none; they are dropped when the store opens.
+
 This is the NL-layer counterpart to :mod:`arango_cypher.corrections`,
 which sits at the Cypher → AQL layer. The two stores are intentionally
 separate — they operate on different artifacts, have different lookup
@@ -52,10 +60,12 @@ def _get_conn() -> sqlite3.Connection:
     if _conn is None:
         _conn = sqlite3.connect(_DB_PATH, check_same_thread=False)
         _conn.execute("PRAGMA journal_mode=WAL")
+        _drop_ownerless_table(_conn)
         _conn.execute(
             """
             CREATE TABLE IF NOT EXISTS nl_corrections (
                 id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner        TEXT    NOT NULL,
                 question     TEXT    NOT NULL,
                 cypher       TEXT    NOT NULL,
                 mapping_hash TEXT    NOT NULL DEFAULT '',
@@ -67,12 +77,36 @@ def _get_conn() -> sqlite3.Connection:
         )
         _conn.execute(
             """
-            CREATE INDEX IF NOT EXISTS idx_nl_corrections_question
-            ON nl_corrections (question)
+            CREATE INDEX IF NOT EXISTS idx_nl_corrections_owner
+            ON nl_corrections (owner, id)
             """
         )
         _conn.commit()
     return _conn
+
+
+def _drop_ownerless_table(conn: sqlite3.Connection) -> None:
+    """Drop a table written before NL corrections had owners. Its rows say
+    nothing about who saved them, so none may steer anyone's prompt."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(nl_corrections)")}
+    if not columns or "owner" in columns:
+        return
+    (count,) = conn.execute("SELECT COUNT(*) FROM nl_corrections").fetchone()
+    conn.execute("DROP INDEX IF EXISTS idx_nl_corrections_question")
+    conn.execute("DROP TABLE nl_corrections")
+    conn.commit()
+    logger.warning(
+        "NL corrections store %s: dropped %d correction(s) saved before NL corrections recorded their owner; "
+        "each user saves their own again",
+        _DB_PATH,
+        count,
+    )
+
+
+def _require_owner(owner: str) -> str:
+    if not isinstance(owner, str) or not owner:
+        raise ValueError("an NL correction needs the owner's identity (server, user and database)")
+    return owner
 
 
 def _mapping_hash(mapping: dict[str, Any] | Any) -> str:
@@ -125,18 +159,22 @@ def _notify_cache_invalidation() -> None:
 
 def save(
     *,
+    owner: str,
     question: str,
     cypher: str,
     mapping: dict[str, Any] | Any | None = None,
     database: str = "",
     note: str = "",
 ) -> int:
-    """Save an ``(nl_question, approved_cypher)`` pair. Returns the row id.
+    """Save an ``(nl_question, approved_cypher)`` pair for *owner*. Returns
+    the row id. Raises :class:`ValueError` when *owner* is empty.
 
     ``mapping`` is optional. When supplied, the fingerprint is stored so
     future work can narrow few-shot retrieval to mapping-compatible
-    examples (not yet used — BM25 retrieves from the full corpus today).
+    examples (not yet used — BM25 retrieves from the seed corpus plus the
+    owner's corrections today).
     """
+    _require_owner(owner)
     q = question.strip()
     c = cypher.strip()
     if not q or not c:
@@ -147,9 +185,9 @@ def save(
         conn = _get_conn()
         cur = conn.execute(
             """INSERT INTO nl_corrections
-               (question, cypher, mapping_hash, database, created_at, note)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (q, c, mh, database, now, note),
+               (owner, question, cypher, mapping_hash, database, created_at, note)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (owner, q, c, mh, database, now, note),
         )
         conn.commit()
         row_id = cur.lastrowid
@@ -157,15 +195,18 @@ def save(
     return row_id  # type: ignore[return-value]
 
 
-def list_all(limit: int = 100) -> list[NLCorrection]:
-    """List corrections, most recent first."""
+def list_all(limit: int = 100, *, owner: str) -> list[NLCorrection]:
+    """List *owner*'s corrections, most recent first; none for an empty owner."""
+    if not owner:
+        return []
     with _lock:
         conn = _get_conn()
         rows = conn.execute(
             """SELECT id, question, cypher, mapping_hash, database, created_at, note
                FROM nl_corrections
+               WHERE owner = ?
                ORDER BY id DESC LIMIT ?""",
-            (limit,),
+            (owner, limit),
         ).fetchall()
     return [
         NLCorrection(
@@ -181,29 +222,37 @@ def list_all(limit: int = 100) -> list[NLCorrection]:
     ]
 
 
-def all_examples() -> list[tuple[str, str]]:
-    """Return every ``(question, cypher)`` pair in insertion order.
+def all_examples(*, owner: str) -> list[tuple[str, str]]:
+    """Return *owner*'s ``(question, cypher)`` pairs in insertion order;
+    none for an empty owner.
 
     Called by the nl2cypher core when (re)building the default
     :class:`FewShotIndex`. The pairs are appended *after* the shipped
     corpora so, all else equal, a user's approved correction wins ties
     against a seed example with the same BM25 score.
     """
+    if not owner:
+        return []
     with _lock:
         conn = _get_conn()
         rows = conn.execute(
             """SELECT question, cypher
                FROM nl_corrections
-               ORDER BY id ASC"""
+               WHERE owner = ?
+               ORDER BY id ASC""",
+            (owner,),
         ).fetchall()
     return [(r[0], r[1]) for r in rows]
 
 
-def delete(correction_id: int) -> bool:
-    """Delete a correction by id. Returns True if it existed."""
+def delete(correction_id: int, *, owner: str) -> bool:
+    """Delete *owner*'s correction by id. Returns True if it existed and was
+    theirs; False for an empty owner."""
+    if not owner:
+        return False
     with _lock:
         conn = _get_conn()
-        cur = conn.execute("DELETE FROM nl_corrections WHERE id = ?", (correction_id,))
+        cur = conn.execute("DELETE FROM nl_corrections WHERE id = ? AND owner = ?", (correction_id, owner))
         conn.commit()
         existed = cur.rowcount > 0
     if existed:
@@ -211,11 +260,14 @@ def delete(correction_id: int) -> bool:
     return existed
 
 
-def delete_all() -> int:
-    """Delete all corrections. Returns the count deleted."""
+def delete_all(*, owner: str) -> int:
+    """Delete all of *owner*'s corrections. Returns the count deleted; 0 for
+    an empty owner."""
+    if not owner:
+        return 0
     with _lock:
         conn = _get_conn()
-        cur = conn.execute("DELETE FROM nl_corrections")
+        cur = conn.execute("DELETE FROM nl_corrections WHERE owner = ?", (owner,))
         conn.commit()
         count = cur.rowcount
     if count > 0:

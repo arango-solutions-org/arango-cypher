@@ -112,6 +112,31 @@ def _apply_session_tenant_to_context(
     )
 
 
+def _nl_caller_session(
+    body_token: str | None,
+    auth_session: _Session | None,
+    bound_session: _Session | None,
+) -> _Session | None:
+    """The session whose user an NL request is from, for choosing whose NL
+    corrections steer its few-shot examples.
+
+    In public mode only the authenticated session counts. Otherwise the
+    header session wins, then the body ``session_token`` the Workbench sends,
+    under the rule the entity-resolution lookup above follows: a platform
+    session counts only through the header, and an expired one not at all.
+    """
+    if _PUBLIC_MODE:
+        return auth_session
+    if bound_session is not None:
+        return bound_session
+    if not body_token:
+        return None
+    sess = _sessions.get(body_token)
+    if sess is None or sess.expired or sess.platform_token is not None:
+        return None
+    return sess
+
+
 @app.post("/nl2cypher")
 def nl2cypher_endpoint(
     req: NL2CypherRequest,
@@ -135,7 +160,9 @@ def nl2cypher_endpoint(
     user's database by guessing the body field.
     """
     from ...nl2cypher import nl_to_cypher
+    from ...nl2cypher._core import fewshot_index_for_owner
     from ...nl2cypher.tenant_guardrail import TenantContext
+    from .corrections import correction_owner
 
     db = None
     if _PUBLIC_MODE:
@@ -166,12 +193,19 @@ def nl2cypher_endpoint(
         endpoint="/nl2cypher",
     )
 
+    # Few-shot examples: the seeds plus the caller's own NL corrections only.
+    fewshot_index = None
+    if req.use_fewshot:
+        caller = _nl_caller_session(req.session_token, auth_session, bound_session)
+        fewshot_index = fewshot_index_for_owner(correction_owner(caller))
+
     t0 = time.perf_counter()
     result = nl_to_cypher(
         req.question,
         mapping=req.mapping,
         use_llm=req.use_llm,
         use_fewshot=req.use_fewshot,
+        fewshot_index=fewshot_index,
         use_entity_resolution=req.use_entity_resolution,
         db=db,
         tenant_context=tenant_ctx,
