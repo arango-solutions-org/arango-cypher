@@ -418,7 +418,7 @@ This section is the executable acceptance check for the PRD. It operationalises 
 | P1 | Backend service running locally | `uvicorn arango_cypher.service:app --host 0.0.0.0 --port 8001` |
 | P2 | UI dev server running | `cd ui && npm run dev` (default: http://localhost:5173) |
 | P3 | `arangodb-schema-analyzer` installed in the backend venv | `python -c "import arangodb_schema_analyzer; print(arangodb_schema_analyzer.__version__)"` — if this raises `ImportError`, AC-2 becomes active; otherwise AC-2 is a no-op and should be recorded as such. |
-| P4 | Connect dialog pointed at the temporal DB | In the UI Connect dialog, enter: endpoint `https://a2lc79ac.rnd.pilot.arango.ai`, user `root`, password `YzW?<N!q:OT(f8*)`, database `ic-knowledge-graph-temporal`. **Do not edit `.env`** — the default points elsewhere; this check is session-scoped. |
+| P4 | Connect dialog pointed at the temporal DB | In the UI Connect dialog, enter the endpoint, user and password of the deployment that holds `ic-knowledge-graph-temporal` (from the team's credential store, never from this document), and database `ic-knowledge-graph-temporal`. **Do not edit `.env`** — the default points elsewhere; this check is session-scoped. |
 | P5 | Cold cache | After connecting, run `curl -X POST http://localhost:8001/schema/force-reacquire` (or use the UI warning banner's "Force reacquire" action if it is offered). This guarantees the DB is reconciled against the newly-shipped code, not against a pre-fix cached bundle. |
 
 ### 11.2 Acceptance checks
