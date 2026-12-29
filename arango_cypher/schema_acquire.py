@@ -298,7 +298,7 @@ def schema_scope_key(db: StandardDatabase) -> str:
 
 # Characters legal in an ArangoDB document ``_key`` are a superset of what a
 # graph name can contain, but we still sanitise defensively so a graph name can
-# never break the persistent cache key (PRD §17.4 "Cache isolation").
+# never break the persistent cache key (PRD §7.4 "Cache isolation").
 _GRAPH_KEY_SAFE_RE = re.compile(r"[^A-Za-z0-9_.\-]")
 
 
@@ -324,7 +324,7 @@ def graph_collections(db: StandardDatabase, graph_name: str) -> tuple[set[str], 
     Returns ``(vertex_collections, edge_collections)``. The vertex set is the
     union of every edge definition's from/to vertex collections plus the graph's
     orphan collections; the edge set is the union of every edge definition's edge
-    collection (PRD §17.1).
+    collection (PRD §7.4).
 
     Raises :class:`CoreError` (code ``UNKNOWN_GRAPH``) when the graph does not
     exist so callers can map it to an HTTP 404.
@@ -372,7 +372,7 @@ def _filter_bundle_to_graph(
     ``edge_collections``), then prunes the conceptual schema and
     ``metadata.statistics`` to the surviving labels / relationship types so every
     downstream consumer (resolver summary, NL prompt, transpiler) sees only the
-    scoped graph (PRD §17.4).
+    scoped graph (PRD §7.4).
     """
     pm = bundle.physical_mapping or {}
     pm_entities = _dict_or_empty(pm.get("entities"))
@@ -2388,7 +2388,7 @@ def read_cached_mapping(
     the analyzer, and never writes a freshly built bundle — it is read-only and
     cheap (worst case: one persistent-cache document read).
 
-    Graph scoping (PRD §17) is satisfied without a separately-warmed scoped
+    Graph scoping (PRD §7.4) is satisfied without a separately-warmed scoped
     cache slot: a scoped mapping is just a *filtered view* of the full-DB
     mapping, so on a scoped miss we derive it from the cached unscoped bundle by
     intersecting with the named graph's collections (a cheap metadata read + an
@@ -2475,7 +2475,7 @@ def get_mapping(
             code="INVALID_ARGUMENT",
         )
 
-    # Graph scoping (PRD §17): each named graph — and the unscoped "all
+    # Graph scoping (PRD §7.4): each named graph — and the unscoped "all
     # collections" view — gets an independent cache slot in both tiers so a
     # scoped bundle never aliases the full-DB bundle.
     key = _graph_scoped_cache_key(_cache_key(db), graph_name)
@@ -2559,7 +2559,7 @@ def _build_fresh_bundle(
     When ``graph_name`` is set the freshly-built (whole-database) bundle is
     filtered down to that named graph's collection membership before statistics
     are computed, so the scoped view never carries non-member collections
-    (PRD §17.4).
+    (PRD §7.4).
     """
     db = hide_service_collections(db, cache_collection)
     if strategy == "analyzer":
@@ -2725,7 +2725,7 @@ def invalidate_cache(
 
     Use after a manual schema migration or when you want the next
     ``get_mapping()`` call to re-introspect unconditionally. ``graph_name``
-    scopes the invalidation to a single named-graph cache slot (PRD §17);
+    scopes the invalidation to a single named-graph cache slot (PRD §7.4);
     omit it to drop the unscoped "all collections" slot.
     """
     key = _graph_scoped_cache_key(_cache_key(db), graph_name)

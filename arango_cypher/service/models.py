@@ -137,7 +137,7 @@ class BindTenantRequest(BaseModel):
 
 class BindGraphRequest(BaseModel):
     """Body for ``POST /session/graph`` — bind (or clear) the active session's
-    named-graph scope after schema analysis (PRD §17).
+    named-graph scope after schema analysis (PRD §7.4).
 
     ``graphName`` is ``None`` to clear the binding ("all collections" mode);
     otherwise it must name an existing graph in the connected database (the

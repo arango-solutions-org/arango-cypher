@@ -1,4 +1,4 @@
-"""Tests for the named-graph scoping endpoints (PRD §17):
+"""Tests for the named-graph scoping endpoints (PRD §7.4):
 
 * ``GET /graphs`` — list the connected database's named graphs and their
   vertex / edge / orphan collections so the UI's scope selector can offer

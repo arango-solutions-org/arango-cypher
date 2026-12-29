@@ -688,7 +688,7 @@ export async function bindTenant(
 }
 
 // ---------------------------------------------------------------------------
-// Named-graph scoping (PRD §17)
+// Named-graph scoping (PRD §7.4)
 // ---------------------------------------------------------------------------
 
 export interface GraphEdgeDefinition {
@@ -726,7 +726,7 @@ export interface BindGraphResponse {
 
 // Bind (or clear, when graphName is null) the active session's named-graph
 // scope. After binding, schema introspection only considers that graph's
-// collections (PRD §17).
+// collections (PRD §7.4).
 export async function bindGraph(
   token: string,
   graphName: string | null,
