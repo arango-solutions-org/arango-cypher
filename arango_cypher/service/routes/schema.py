@@ -11,7 +11,7 @@ from typing import Any
 
 from arango.database import StandardDatabase
 from arango_query_core import MappingBundle, MappingResolver, mapping_hash
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Query
 
 from ..._arango_sync import bind, sync
 from ...schema_acquire import normalize_warnings as _normalize_warnings
@@ -332,13 +332,37 @@ def schema_introspect(
     return result
 
 
+#: Largest ``sample`` ``GET /schema/properties`` accepts.
+MAX_PROPERTY_SAMPLE = 1000
+
+
 @app.get("/schema/properties", dependencies=[Depends(_check_compute_rate_limit)])
 def schema_properties(
     collection: str,
-    sample: int = 100,
+    sample: int = Query(100, ge=1, le=MAX_PROPERTY_SAMPLE),
     session: _Session = Depends(_get_session),
 ):
-    """Infer properties for a specific collection by sampling documents."""
+    """Infer properties for a specific collection by sampling documents.
+
+    The sample reads the collection directly, with no mapping that Layer 4 or
+    Layer 5 could scope it by, so a tenant-bound session is refused with 403
+    ``NO_MAPPING_FOR_VALIDATION``, as ``safe_execute_aql`` refuses an execute
+    with no mapping (docs/multitenant_prd.md §9.3).
+    """
+    if not _COLLECTION_NAME_RE.fullmatch(collection):
+        raise HTTPException(status_code=400, detail="Invalid collection name")
+    if getattr(session, "tenant_id", None) is not None:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "tenant_scope_violation",
+                "code": "NO_MAPPING_FOR_VALIDATION",
+                "message": (
+                    "Sampling a collection reads its documents without tenant "
+                    "scoping, so it is not available in a tenant-bound session."
+                ),
+            },
+        )
     t0 = time.perf_counter()
     props = _sample_properties(session.db, collection, sample)
     log_endpoint_timing(
