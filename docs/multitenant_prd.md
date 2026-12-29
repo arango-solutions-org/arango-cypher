@@ -634,6 +634,10 @@ The spread order is load-bearing. If the client supplies `tenantId`, it is **sil
 
 The response includes the final bind vars (already done for `/execute` and `/translate`). The UI shows them next to the AQL so the user can see which tenant was injected. This is both a debugging aid and a transparency requirement.
 
+### 9.3 No mapping, no execute
+
+Layer 5 needs a mapping to check a plan against. A tenant-bound session that executes without one is refused with 403 `NO_MAPPING_FOR_VALIDATION` (`safe_execute_aql` in `arango_cypher/service/safe_exec.py`); an unbound session executes directly, and a warning records it. `GET /schema/properties` reads a collection with no mapping, so it refuses a tenant-bound session with the same code.
+
 ---
 
 ## 10) Admin / cross-tenant bypass

@@ -633,7 +633,7 @@ Service endpoints used by the connection model:
 | POST | `/aql-profile` | Execute with profiling (session required) |
 | GET | `/cypher-profile` | JSON manifest for agent/NL gateways |
 | GET | `/schema/introspect` | Discover collections, edges, properties from connected DB (session required) |
-| GET | `/schema/properties` | Infer properties for a specific collection (session required) |
+| GET | `/schema/properties` | Infer properties for a specific collection (session required; `sample` 1–1000; refused in a tenant-bound session) |
 
 #### 4.4.6 Results display
 - **Table view** (default).
