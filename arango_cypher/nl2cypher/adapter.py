@@ -80,7 +80,8 @@ class CypherAdapter:
         return _SYSTEM_PROMPT.replace("{schema}", schema_context)
 
     def few_shot_index(self) -> FewShotIndex | None:
-        """Seam 2 — shipped ``corpora/*.yml`` plus approved NL corrections."""
+        """Seam 2 — the shipped ``corpora/*.yml`` seed examples. No user's NL
+        corrections: those are per user (``_core.fewshot_index_for_owner``)."""
         return _get_default_fewshot_index()
 
     def normalize(self, query: str) -> str:

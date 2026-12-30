@@ -317,17 +317,17 @@ The HTTP service mirrors this on `POST /nl2cypher` and `POST /nl2aql` via an opt
 
 ### NL → Cypher feedback loop
 
-Two independent correction stores are wired into the pipeline. The existing Cypher → AQL store (`POST /corrections`) patches the transpiler's output for a specific `(cypher, mapping)` pair. The new NL → Cypher store one layer higher captures approved `(question, cypher)` pairs and re-enters them into the BM25 few-shot retriever on the very next translation request:
+Two independent correction stores are wired into the pipeline. The existing Cypher → AQL store (`POST /corrections`) patches the transpiler's output for a specific `(cypher, mapping)` pair. The new NL → Cypher store one layer higher captures approved `(question, cypher)` pairs and re-enters them into the BM25 few-shot retriever on the very next translation request. Both stores are per user: every call needs the session from `POST /connect`, and a correction applies only to the user who saved it.
 
 ```bash
-curl -X POST -H "Content-Type: application/json" \
+curl -X POST -H "Content-Type: application/json" -H "X-Arango-Session: $TOKEN" \
   -d '{"question": "How many actors won an Oscar?",
        "cypher": "MATCH (p:Person)-[:WON]->(a:Award) RETURN count(DISTINCT p)"}' \
   http://localhost:8000/nl-corrections
 # {"id": 1, "status": "saved"}
 ```
 
-The save fires a cache-invalidation listener synchronously before returning, so the `FewShotIndex` is rebuilt lazily on the next `POST /nl2cypher` call. Pairs are appended *after* the shipped corpora (`movies.yml`, `northwind.yml`, `social.yml`), which means a user's correction wins ties against a seed example with the same BM25 score.
+The save fires a cache-invalidation listener synchronously before returning, so the user's `FewShotIndex` is rebuilt lazily on their next `POST /nl2cypher` call. Pairs are appended *after* the shipped corpora (`movies.yml`, `northwind.yml`, `social.yml`), which means a user's correction wins ties against a seed example with the same BM25 score.
 
 Full surface: `POST /nl-corrections` (save), `GET /nl-corrections` (list), `DELETE /nl-corrections/{id}` (delete one), `DELETE /nl-corrections` (delete all). Persisted to `nl_corrections.db` (configurable via `NL_CORRECTIONS_DB`).
 

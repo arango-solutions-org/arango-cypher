@@ -344,7 +344,8 @@ Endpoint families (all under `arango_cypher.service`):
 - **Mapping** — `/mapping/export-owl`, `/mapping/import-owl`, `/suggest-indexes`.
 - **Corrections (local learning)** — `POST|GET|DELETE /corrections` (Cypher→AQL;
   always needs a session, and sees only the caller's own corrections),
-  `POST|GET|DELETE /nl-corrections` (NL→Cypher).
+  `POST|GET|DELETE /nl-corrections` (NL→Cypher; the same: a session, and the
+  caller's own only).
 - **Multi-tenant** — `GET /tenants[?collection=…]` (a `Tenant` collection) and
   `POST /tenants/discover` (from the mapping, including tenants that exist only
   as a denormalised field on scoped collections); `POST /session/tenant` binds
@@ -1745,7 +1746,16 @@ runs in another user's request. A store from before owners were recorded is
 dropped when it opens. **NL→Cypher** (`nl_corrections.py`) captures approved
 `(question, cypher)` pairs and re-enters them into the BM25 few-shot retriever on
 the very next request (appended after shipped corpora, so a user correction wins
-BM25 ties). All data stays local.
+BM25 ties). It is per user in the same way: each pair has an owner
+(`correction_owner`), every `/nl-corrections` route needs a session (403
+`correction_owner_unknown` likewise), and `/nl2cypher` retrieves from the shipped
+corpora plus the caller's own pairs (`fewshot_index_for_owner`, one cached index
+per user, at most `OWNER_FEWSHOT_CACHE_SIZE`), so a pair one user saved never
+steers another user's prompt. A request without a session gets the shipped
+corpora alone. Its user is the header session, else the Workbench's body
+`session_token` (not a platform session's; in public mode only the authenticated
+session). A store from before owners were recorded is dropped when it opens. All
+data stays local.
 
 ### 10.2 Agentic tool contract
 
