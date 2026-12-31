@@ -661,11 +661,14 @@ class _PlanWalker:
             raise violation
 
         if _index_keyed_by_tenant_key(node):
-            # Smartgraph collections may legitimately accept a _key
-            # equality if the smart-graph attribute is part of the
-            # composite _key. Accept the same _key=@tenantKey shape
-            # we use for TENANT_ROOT — Layer 5 still rejects scans
-            # that don't carry this predicate via _check_enumerate.
+            # Matches only the parameter form of ``_key == @tenantKey``.
+            # ArangoDB resolves bind values in the plan it returns, and
+            # validate_plan's EXPLAIN gives only @tenantId a sentinel, so on
+            # a real plan a lookup by the tenant key on a tenant-scoped
+            # collection does not match here and is refused below
+            # (tests/integration/test_tenant_shared_collection_live.py pins
+            # it). Giving @tenantKey a sentinel too makes this branch live:
+            # first limit it to the collections a tenant-key lookup may read.
             return
 
         tenant_field = self._tenant_field_for(coll)
