@@ -4,8 +4,8 @@ One ``nodes`` collection holds tenant A's and tenant B's employees and a
 country. For every order of the mapping's entities, an unscoped read of the
 employees is refused by Layer 5 alone, and after the Layer 4 rewrite returns
 tenant A's employee only — through the same ``safe_exec`` adapters the
-execute routes call. A lookup by the session tenant's key is refused: the
-plan holds the key's value, which is no tenant predicate. The unit counterpart is
+execute routes call. A lookup by the session tenant's key is refused: only
+the tenant root's own collection may be read by the tenant key. The unit counterpart is
 ``tests/test_tenant_shared_collection.py``.
 """
 
@@ -95,8 +95,8 @@ def test_after_layer_4_it_returns_the_sessions_tenant_only_in_any_order(
 
 @pytest.mark.parametrize("order", _ORDERS, ids=_ids)
 def test_a_lookup_by_the_tenant_key_is_refused_in_any_order(db: Any, order: tuple[str, ...]) -> None:
-    # The plan holds the key's value, not ``@tenantKey``, and a key is no
-    # tenant predicate on a tenant-scoped collection.
+    # The collection holds tenant-scoped rows, and a row whose _key equals
+    # the tenant key may belong to any tenant.
     with pytest.raises(TenantScopeViolation) as exc_info:
         safe_execute_aql(db=db, aql=_KEY_AQL, bind_vars={}, session=_SESSION, mapping_dict=lpg_mapping(order))
     assert exc_info.value.code == "INDEX_MISSING_TENANT_PREDICATE"
