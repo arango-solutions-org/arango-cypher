@@ -195,3 +195,37 @@ def test_change_detection_separates_row_churn_from_shape_change(seeded_db: Any) 
         assert after_new_collection.status == "shape_changed"
     finally:
         seeded_db.delete_collection("Studio")
+
+
+def test_a_mapping_cached_by_another_analyzer_is_rebuilt(seeded_db: Any) -> None:
+    """§7.3: a new analyzer reads the same database differently, but the
+    schema fingerprints do not change. A cached mapping records the analyzer
+    version that built it, and a recheck rebuilds it when the installed
+    analyzer differs."""
+    from arango_cypher.schema_acquire import (
+        _cache_key,
+        _mapping_cache,
+        get_mapping,
+        installed_analyzer_version,
+    )
+    from arango_cypher.schema_cache import DEFAULT_CACHE_KEY
+
+    installed = installed_analyzer_version()
+    assert installed is not None
+
+    bundle = get_mapping(seeded_db, cache_collection=_CACHE, force_refresh=True)
+    assert bundle.metadata["analyzerVersion"] == installed
+
+    # Make the persisted mapping look like an older analyzer built it, and drop
+    # this process's copy so the recheck reads the persistent tier.
+    cache = seeded_db.collection(_CACHE)
+    doc = cache.get(DEFAULT_CACHE_KEY)
+    doc["bundle"]["metadata"]["analyzerVersion"] = "0.0.1"
+    cache.replace(doc)
+    _mapping_cache.pop(_cache_key(seeded_db), None)
+
+    rebuilt = get_mapping(seeded_db, cache_collection=_CACHE, revalidate=True)
+    assert rebuilt.metadata["analyzerVersion"] == installed
+    assert cache.get(DEFAULT_CACHE_KEY)["bundle"]["metadata"]["analyzerVersion"] == installed
+    # Nothing else about the schema changed, so the recheck reports it unchanged.
+    assert describe_schema_change(seeded_db, cache_collection=_CACHE).status == "unchanged"

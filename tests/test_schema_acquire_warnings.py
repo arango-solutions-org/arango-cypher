@@ -16,6 +16,7 @@ import re
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
 from arango_query_core import MappingBundle, MappingSource
 
 from arango_cypher import schema_acquire
@@ -28,6 +29,7 @@ from arango_cypher.schema_acquire import (
     get_mapping,
 )
 from arango_cypher.schema_cache import bundle_from_doc, bundle_to_doc
+from tests.helpers.db_identity import with_identity
 
 # ---------------------------------------------------------------------------
 # Mock db helper — small enough to duplicate rather than import from
@@ -64,7 +66,9 @@ def _make_db(
     col_mock.count.return_value = 0
     col_mock.indexes.return_value = []
     db.collection.return_value = col_mock
-    return db
+    # Without a server and user the handle has no cache identity, and
+    # get_mapping would never read the in-memory cache these tests seed.
+    return with_identity(db)
 
 
 def _mock_analyzer_modules(*, label: str = "User", collection: str = "users") -> dict[str, Any]:
@@ -107,7 +111,13 @@ def _mock_analyzer_modules(*, label: str = "User", collection: str = "users") ->
     mock_module.fingerprint_physical_shape = MagicMock(return_value="mock-shape")
     mock_module.fingerprint_physical_counts = MagicMock(return_value="mock-full")
 
-    return {"schema_analyzer": mock_module}
+    # acquire_mapping_bundle imports this submodule too. Without it the import
+    # succeeds only when an earlier test already loaded the real one.
+    mock_owl = MagicMock()
+    mock_owl.export_conceptual_model_as_owl_turtle = MagicMock(return_value=None)
+    mock_module.owl_export = mock_owl
+
+    return {"schema_analyzer": mock_module, "schema_analyzer.owl_export": mock_owl}
 
 
 # ---------------------------------------------------------------------------
@@ -223,6 +233,99 @@ class TestBundleNeedsReacquire:
         )
         with patch.dict("sys.modules", _mock_analyzer_modules()):
             assert _bundle_needs_reacquire(bundle) is False
+
+
+class TestAnalyzerVersionMismatch:
+    """A mapping cached by another analyzer version is rebuilt, though the
+    schema's fingerprints are unchanged: a new analyzer reads the same
+    database differently."""
+
+    @staticmethod
+    def _analyzer_bundle(**metadata: Any) -> MappingBundle:
+        return MappingBundle(
+            conceptual_schema={"entities": [{"label": "User"}], "relationships": []},
+            physical_mapping={
+                "entities": {"User": {"style": "COLLECTION", "collectionName": "users"}},
+                "relationships": {},
+            },
+            metadata=dict(metadata),
+            source=MappingSource(kind="schema_analyzer_export"),
+        )
+
+    @staticmethod
+    def _seed(db: Any, bundle: MappingBundle) -> None:
+        """Cache *bundle* under the fingerprints get_mapping will compute, so
+        only the analyzer version can make it rebuild."""
+        import time as _time
+
+        shape = schema_acquire._shape_fingerprint(db)
+        full = schema_acquire._full_fingerprint(db)
+        _mapping_cache[_cache_key(db)] = (bundle, _time.time(), shape, full)
+
+    def test_the_same_version_is_kept(self, monkeypatch):
+        monkeypatch.setattr(schema_acquire, "installed_analyzer_version", lambda: "0.26.1")
+        assert _bundle_needs_reacquire(self._analyzer_bundle(analyzerVersion="0.26.1")) is False
+
+    def test_another_version_is_rebuilt(self, monkeypatch):
+        monkeypatch.setattr(schema_acquire, "installed_analyzer_version", lambda: "0.26.1")
+        assert _bundle_needs_reacquire(self._analyzer_bundle(analyzerVersion="0.23.0")) is True
+
+    def test_a_bundle_cached_before_versions_were_recorded_is_rebuilt(self, monkeypatch):
+        monkeypatch.setattr(schema_acquire, "installed_analyzer_version", lambda: "0.26.1")
+        assert _bundle_needs_reacquire(self._analyzer_bundle()) is True
+
+    def test_nothing_is_rebuilt_when_the_installed_version_is_unknown(self, monkeypatch):
+        monkeypatch.setattr(schema_acquire, "installed_analyzer_version", lambda: None)
+        assert _bundle_needs_reacquire(self._analyzer_bundle(analyzerVersion="0.23.0")) is False
+
+    @pytest.mark.parametrize("kind", ["explicit", "owl_turtle", "heuristic"])
+    def test_a_mapping_the_analyzer_did_not_build_is_never_rebuilt_for_it(self, monkeypatch, kind):
+        monkeypatch.setattr(schema_acquire, "installed_analyzer_version", lambda: "0.26.1")
+        bundle = MappingBundle(
+            conceptual_schema={"entities": [], "relationships": []},
+            physical_mapping={"entities": {}, "relationships": {}},
+            metadata={},
+            source=MappingSource(kind=kind),
+        )
+        assert _bundle_needs_reacquire(bundle) is False
+
+    def test_an_analyzer_built_bundle_records_the_version(self, monkeypatch):
+        monkeypatch.setattr(schema_acquire, "installed_analyzer_version", lambda: "0.26.1")
+        db = _make_db(doc_collections=["users"], docs_by_collection={"users": [{"name": "Alice"}]})
+        with patch.dict("sys.modules", _mock_analyzer_modules()):
+            bundle = schema_acquire.acquire_mapping_bundle(db)
+        assert bundle.metadata["analyzerVersion"] == "0.26.1"
+
+    def test_the_version_survives_the_persistent_cache(self):
+        bundle = self._analyzer_bundle(analyzerVersion="0.26.1")
+        assert bundle_from_doc(bundle_to_doc(bundle)).metadata["analyzerVersion"] == "0.26.1"
+
+    def test_get_mapping_rebuilds_a_mapping_from_another_analyzer(self, monkeypatch):
+        monkeypatch.setattr(schema_acquire, "installed_analyzer_version", lambda: "0.26.1")
+        _mapping_cache.clear()
+        try:
+            db = _make_db(doc_collections=["users"], docs_by_collection={"users": [{"name": "Alice"}]})
+            stale = self._analyzer_bundle(analyzerVersion="0.23.0")
+            with patch.dict("sys.modules", _mock_analyzer_modules()):
+                self._seed(db, stale)
+                fresh = get_mapping(db, strategy="auto", cache_collection=None, revalidate=True)
+            assert fresh is not stale
+            assert fresh.source is not None and fresh.source.kind == "schema_analyzer_export"
+            assert fresh.metadata["analyzerVersion"] == "0.26.1"
+        finally:
+            _mapping_cache.clear()
+
+    def test_get_mapping_keeps_a_mapping_from_the_installed_analyzer(self, monkeypatch):
+        monkeypatch.setattr(schema_acquire, "installed_analyzer_version", lambda: "0.26.1")
+        _mapping_cache.clear()
+        try:
+            db = _make_db(doc_collections=["users"], docs_by_collection={"users": [{"name": "Alice"}]})
+            current = self._analyzer_bundle(analyzerVersion="0.26.1")
+            with patch.dict("sys.modules", _mock_analyzer_modules()):
+                self._seed(db, current)
+                assert get_mapping(db, strategy="auto", cache_collection=None, revalidate=True) is current
+        finally:
+            _mapping_cache.clear()
 
 
 # ---------------------------------------------------------------------------

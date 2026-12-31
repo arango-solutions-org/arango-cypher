@@ -52,17 +52,17 @@ class TestHealth:
         # without the analyzer; /health must still answer, with null.
         from importlib.metadata import PackageNotFoundError
 
-        from arango_cypher.service.routes import health as health_mod
+        from arango_cypher import schema_acquire
 
         def _missing(name: str) -> str:
             raise PackageNotFoundError(name)
 
-        monkeypatch.setattr(health_mod, "version", _missing)
-        health_mod._analyzer_version.cache_clear()
+        monkeypatch.setattr(schema_acquire, "version", _missing)
+        schema_acquire.installed_analyzer_version.cache_clear()
         try:
             assert client.get("/health").json()["analyzer_version"] is None
         finally:
-            health_mod._analyzer_version.cache_clear()
+            schema_acquire.installed_analyzer_version.cache_clear()
 
 
 class TestCypherProfile:
