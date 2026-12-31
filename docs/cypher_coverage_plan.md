@@ -84,6 +84,9 @@ Partly. The consumer (`schema_acquire._profile_property_values`) already records
 per property: `type`, `sampleValues` (≤4 distinct, ≤48 chars), `sentinelValues`,
 `numericLike`, `required`. So for `name` it *does* capture representative values
 (e.g. `["cinf","aapl","msft"]`) that reveal casing and token-vs-phrase shape —
+*(2026-12: no longer. The profile keeps no document values, because the mapping
+is cached in the database and served to every session; the prompt reads
+`sampleValues` only from a mapping that already carries it.)*
 **but we don't currently feed a "value shape" signal to the LLM or the resolver
 in a way that says "match approximately; names are short lowercased tokens".**
 

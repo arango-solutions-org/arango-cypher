@@ -11,6 +11,7 @@ WP-27 for the full requirements.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 from unittest.mock import MagicMock
@@ -257,3 +258,61 @@ class TestBuildHeuristicMappingNotes:
         assert len(entities) == 2
         styles = {pm["style"] for pm in entities.values()}
         assert styles == {"LABEL"}
+
+
+class TestHeuristicMappingHoldsNoDocumentValues:
+    """The heuristic mapping is cached in the database and served to every
+    session of it, but its sample is read without tenant scoping, so no
+    document value may end up in it."""
+
+    MARKERS = ("acct-7731-secret", "Jane Q. Example", "jane@example.invalid", "edge-note-4410")
+
+    def _assert_no_markers(self, bundle: MappingBundle) -> None:
+        dumped = json.dumps(
+            {
+                "conceptual": bundle.conceptual_schema,
+                "physical": bundle.physical_mapping,
+                "metadata": bundle.metadata,
+            },
+            default=str,
+        )
+        for marker in self.MARKERS:
+            assert marker not in dumped
+        assert "sampleValues" not in dumped
+
+    def test_pg_collections_and_edges(self):
+        people = [
+            {
+                "name": "Jane Q. Example",
+                "email": "jane@example.invalid",
+                "account": "acct-7731-secret",
+                "nick": "N/A",
+            }
+            for _ in range(5)
+        ]
+        edges = [{"_from": "people/1", "_to": "people/2", "note": "edge-note-4410"} for _ in range(5)]
+        db = _make_heuristic_mock(
+            doc_collections=["people"],
+            edge_collections=["knows"],
+            sample_docs_by_collection={"people": people, "knows": edges},
+            row_counts={"people": 5, "knows": 5},
+        )
+        bundle = _build_heuristic_mapping(db, "pg")
+        self._assert_no_markers(bundle)
+        props = bundle.physical_mapping["entities"]["People"]["properties"]
+        assert props["account"]["type"] == "string"
+        assert props["nick"]["sentinelValues"] == ["N/A"]
+
+    def test_lpg_type_discriminated_collection(self):
+        docs = [
+            {"type": "Person", "name": "Jane Q. Example", "account": "acct-7731-secret"} for _ in range(10)
+        ] + [{"type": "Account", "email": "jane@example.invalid"} for _ in range(10)]
+        db = _make_heuristic_mock(
+            doc_collections=["nodes"],
+            sample_docs_by_collection={"nodes": docs},
+            distinct_values={"nodes": {"type": ["Account", "Person"]}},
+            row_counts={"nodes": 20},
+        )
+        bundle = _build_heuristic_mapping(db, "lpg")
+        assert set(bundle.physical_mapping["entities"]) == {"Account", "Person"}
+        self._assert_no_markers(bundle)

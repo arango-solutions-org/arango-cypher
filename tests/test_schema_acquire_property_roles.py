@@ -85,3 +85,11 @@ class TestProfileEmitsRole:
     def test_profile_name_role(self) -> None:
         profile = _profile_property_values(["Apple Inc", "Microsoft Corporation", "Alphabet Inc"], 3)
         assert profile.get("role") == ROLE_NAME
+
+
+def test_profile_keeps_no_document_values():
+    values = ["acct-7731-secret", "acct-8812-secret", "N/A", "N/A"]
+    profile = _profile_property_values(values, 4)
+    assert "sampleValues" not in profile
+    assert not any("secret" in str(v) for v in profile.values())
+    assert profile["sentinelValues"] == ["N/A"]
