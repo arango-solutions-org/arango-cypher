@@ -110,8 +110,9 @@ integration into notebooks, CLIs, services, and agentic workflows.
 - Translate a broad, documented subset of Cypher into **AQL + bind variables**.
 - Optionally execute translated AQL against ArangoDB.
 - Support **PG, LPG, and hybrid** physical models via `arangodb-schema-analyzer`.
-- Make cross-tenant data leakage **structurally impossible** when deployed against
-  a multi-tenant graph (§7).
+- Keep every query of a tenant-bound session inside its tenant, **structurally**,
+  when deployed against a multi-tenant graph (§11): a guardrail for the tenant a
+  caller chooses, not access control between users.
 - Deterministic behavior by default; agentic/LLM enhancements are optional.
 
 ### Non-goals
@@ -1804,20 +1805,29 @@ hosts Cypher-specific checks.
 
 When deployed against a multi-tenant graph, two failure modes leak cross-tenant
 data: **underconstraint** (LLM omits the tenant filter) and **injection** (user
-names another tenant). These are data-leak-class defects. The architecture makes
-leakage **structurally impossible, independent of LLM behavior**, via six layers:
+names another tenant). These are data-leak-class defects. The architecture keeps
+every query of a tenant-bound session inside its tenant **structurally,
+independent of LLM behavior**, via six layers:
 
 | # | Layer | Mechanism | Status |
 | --- | --- | --- | --- |
 | 0 | Storage | Disjoint SmartGraphs (per-tenant shard key) + satellite collections | Partial (analyzer metadata adopted) |
-| 1 | Session | Server-bound `@tenantId` from the authenticated session; body tenant ignored in tenant-user mode | **Done** |
+| 1 | Session | `@tenantId` is the session's tenant, bound at `/connect` or `POST /session/tenant`; body tenant ignored in tenant-user mode | **Done** |
 | 2 | LLM | Manifest-aware prompt + few-shot + regex postcheck + retry | **Done** |
 | 3 | Cypher AST | Algorithmic tenant-predicate injection on parsed Cypher | **Done** (wired into `POST /nl2cypher`) |
 | 4 | AQL AST | Tenant-predicate injection on transpiled AQL; covers NL→AQL + `/execute-aql` | **Done** |
 | 5 | Pre-execute | EXPLAIN-plan validator refusing any plan that scans a tenant-scoped collection without a bind-var tenant predicate | **Done** |
 | 6 | Execute | `safe_execute` overrides client bind vars with the session tenant (session value wins) | **Done** |
 
-**Key principles.** Layer 5 is the *security boundary* — if it passes, the query
+**A guardrail, not access control.** The caller chooses the session's tenant
+(the service checks only that it exists), holds the database credentials, and
+sends the mapping the layers enforce. So the layers keep an honest caller's
+queries inside the chosen tenant; keeping one tenant's users out of another's
+data is a deployment's job, through ArangoDB permissions or a gateway that
+binds the tenant on the server (`multitenant_prd.md` §1.3).
+
+**Key principles.** Layer 5 is the *security boundary* for the queries of a
+tenant-bound session — if it passes, the query
 is safe by definition; if it fails, the query does not run. **Fail-closed
 everywhere** (unknown labels, missing manifest entries, unparseable plans →
 refuse). **The LLM is never trusted** (Layer 2 reduces retry burden but is not
