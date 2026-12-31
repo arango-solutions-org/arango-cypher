@@ -28,6 +28,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from arango import errno
 from arango_query_core.mapping import MappingBundle, MappingResolver
 
 from ._core import _entity_stem_match
@@ -1163,7 +1164,14 @@ class EntityResolver:
         try:
             rows = list(self.db.aql.execute(aql, **exec_kwargs))  # type: ignore[union-attr]
         except Exception as exc:
-            logger.info(
+            # A probe that runs past max_runtime is expected on a large
+            # collection and only costs this one match. Anything else (a
+            # query the server rejects, a missing collection, a lost
+            # connection) means resolution is silently broken, so it is
+            # logged where an operator will see it.
+            killed = getattr(exc, "error_code", None) == errno.QUERY_KILLED
+            logger.log(
+                logging.INFO if killed else logging.WARNING,
                 "EntityResolver scan failed for %s.%s ~= %r: %s",
                 collection,
                 field_name,
