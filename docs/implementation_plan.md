@@ -454,11 +454,11 @@ Week 6:    Buffer / bug fixes from TCK runs
 
 **Acceptance criteria:**
 
-1. The runbook document exists and a human following it end-to-end can deploy this repo to a staging Arango Platform without consulting external sources. *Runbook landed 2026-04-27; end-to-end staging verification is the one outstanding human-in-the-loop step.*
+1. The runbook document exists and a human following it end-to-end can deploy this repo to a staging Arango Platform without consulting external sources. *Runbook landed 2026-04-27. Met by the live deploys on prod.demo since 2026-09-28, which follow [`byoc-deployment.md`](./byoc-deployment.md), the runbook that superseded this one for packaging and deployment; no separate staging walk-through was done.*
 2. `RUN_PACKAGING=1 pytest tests/integration/test_packaging_smoke.py` passes on a clean checkout. (Upstream publication dependency resolved 2026-04-23.) *Done 2026-04-28 — passes in 25 s locally; see test file for the two cases.*
 3. `pyproject.toml`'s `[analyzer]` extra pins a published version with no local-path or git references. *Done — pinned to `>=0.6.1,<0.7` as of 2026-04-24; guarded by the unconditional pin-guard test shipped 2026-04-28.*
 
-**Estimate:** 2-3 days in this repo. Runbook ~1 day (done 2026-04-27 — see `docs/arango_packaging_service/deployment_runbook.md`), smoke test ~1 day (done 2026-04-28), pyproject cleanup ~0.5 day (done 2026-04-24 via PR #8). Only remaining item is the staging-deploy walk-through of acceptance criterion #1.
+**Estimate:** 2-3 days in this repo. Runbook ~1 day (done 2026-04-27 — see `docs/arango_packaging_service/deployment_runbook.md`), smoke test ~1 day (done 2026-04-28), pyproject cleanup ~0.5 day (done 2026-04-24 via PR #8). Acceptance criterion #1 was met by the first live deploy on prod.demo (2026-09-28).
 
 **Dependencies:**
 
@@ -1040,7 +1040,7 @@ Update this table as work packages are completed:
 | WP-16 | Datasets expansion | v0.3 | **Done** | 2026-04-13 |
 | WP-17 | NL-to-Cypher pipeline | v0.3 | **Done** | 2026-04-13 |
 | WP-18 | Index-aware transpilation | v0.3 | **Done** | 2026-04-13 |
-| WP-19 | Arango Platform deployment enablement | v0.4 | **Done** (first live deploy on prod.demo 2026-09-28, see `byoc-deployment.md`) | WP body above. Runbook landed 2026-04-27; packaging smoke test landed 2026-04-28 (`tests/integration/test_packaging_smoke.py`; pin-guard runs every `pytest`, end-to-end behind `RUN_PACKAGING=1`, 25 s locally). Remaining: end-to-end staging deploy to close acceptance criterion #1 (human-in-the-loop). |
+| WP-19 | Arango Platform deployment enablement | v0.4 | **Done** (first live deploy on prod.demo 2026-09-28, see `byoc-deployment.md`) | WP body above. Runbook landed 2026-04-27; packaging smoke test landed 2026-04-28 (`tests/integration/test_packaging_smoke.py`; pin-guard runs every `pytest`, end-to-end behind `RUN_PACKAGING=1`, 25 s locally). Acceptance criterion #1 is met by the live deploys from `byoc-deployment.md` on prod.demo since 2026-09-28; no separate staging walk-through was done. |
 | WP-20 | Filter pushdown into traversals | v0.4 | **Done** | 2026-04-15 (WS-F/G sprint — PRUNE for variable-length, conservative rules). |
 | WP-26 | Translation caching (LRU, 256 entries) | v0.4 | **Done** | 2026-04-13. Originally tracked as WP-19; renumbered 2026-04-17 when WP-19 was reassigned to Arango Platform deployment enablement (PRD §15). |
 | WP-21 | List + pattern comprehensions | v0.4 | **Done** | 2026-04-13 |

@@ -593,7 +593,7 @@ The validator's correctness is defined by these tests; any ambiguity in the pipe
 
 ### 8.7 Refusal codes
 
-Each refusal is a `TenantScopeViolation` (Layer 5) or `AqlRewriteError` (Layer 4) carrying one of these codes. The service answers HTTP 403 for a Layer 5 code and for Layer 4's `UNCONSTRAINED_COLLECTION_ACCESS`; Layer 4's other codes are 422 (`aql_rewrite_failed`), and an `EXPLAIN_FAILED` caused by invalid AQL or a missing collection is reported as that database error, not as a tenant refusal.
+Each refusal is a `TenantScopeViolation` (Layer 5, and the service's no-mapping check) or `AqlRewriteError` (Layer 4) carrying one of these codes. The service answers HTTP 403 for a Layer 5 code and for Layer 4's `UNCONSTRAINED_COLLECTION_ACCESS`; Layer 4's other codes are 422 (`aql_rewrite_failed`), and an `EXPLAIN_FAILED` caused by invalid AQL or a missing collection is reported as that database error, not as a tenant refusal.
 
 | Layer | Code | Refused when |
 | --- | --- | --- |
@@ -608,9 +608,11 @@ Each refusal is a `TenantScopeViolation` (Layer 5) or `AqlRewriteError` (Layer 4
 | 5 | `UNCONSTRAINED_TRAVERSAL` | a traversal that is not confined to the tenant (§8.2) |
 | 5 | `UNCHECKED_PLAN_NODE` | a plan node Layer 5 does not check (a write, path search, view, vector search, or an unknown node type) and the schema has tenant data (§8.2) |
 | 5 | `DOCUMENT_CALL`, `DYNAMIC_FUNCTION_CALL`, `USER_FUNCTION_CALL`, `COLLECTION_COUNT_CALL`, `COLLECTION_LIST_CALL`, `PREGEL_RESULT_CALL` | the call is in the plan and the schema has tenant data (§8.2) |
+| 4 | `EXPLAIN_FAILED` / `EXPLAIN_MALFORMED` | Layer 4's own EXPLAIN errors, or returns no usable plan |
 | 4 | `UNCONSTRAINED_COLLECTION_ACCESS` | Layer 4 cannot determine a tenant predicate for a tenant-scoped collection |
 | 4 | `UNCONSTRAINED_TRAVERSAL` | the traversal's tenant-scoped vertex collections do not share one tenant field |
 | 4 | `REWRITE_SITE_NOT_FOUND` | the plan names a `FOR` the AQL source has no matching site for |
+| service | `NO_MAPPING_FOR_VALIDATION` | a tenant-bound session sends no mapping, so neither Layer 4 nor Layer 5 can tell which collections are tenant-scoped (`service/safe_exec.py`); skipped for an admin bypass |
 
 The admin-bypass and session codes at the HTTP boundary (`ADMIN_REQUIRED`, `BYPASS_REASON_REQUIRED`, `admin_not_allowed`) are in §11 (MT-7).
 

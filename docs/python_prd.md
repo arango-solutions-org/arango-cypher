@@ -5,6 +5,7 @@
 > here are still edited alongside it, but the changelog stops at 2026-06-23
 > (later history is in git tags and release notes) and the status tables below
 > are as of mid-2026.
+
 Date: 2026-02-17  
 Last updated: 2026-05-11  
 Workspace: `arango-cypher-py`  
@@ -2115,7 +2116,7 @@ These are **data-leak-class defects**, not translation-quality nits. The existin
 
 | # | Layer | Mechanism | Status |
 |---|---|---|---|
-| 0 | Storage | Disjoint SmartGraphs (per-tenant shard key) + satellite collections (tenant-independent reference data) | **Partially adopted** (2026-04-23, PR #6) — mapper exposes `physicalLayout` (`smartgraph` / `satellite` / `regular` / `system`), `physicalMapping.shardFamilies`, and `metadata.multitenancy.{style, tenantKey[], physicalEnforcement}`. Downstream consumers: `tenant_guardrail.multitenancy_physical_enforcement()` labels violations as data-leak vs. translation-quality; `nl2cypher/tenant_scope.py` reads `tenantScope.role` / `tenantScope.tenantField` for denorm-filter scope satisfaction. Still missing from the storage side: disjoint-SmartGraph fixtures in integration tests (MT-0) and the per-tenant EXPLAIN-plan validator (MT-5). |
+| 0 | Storage | Disjoint SmartGraphs (per-tenant shard key) + satellite collections (tenant-independent reference data) | **Partially adopted** (2026-04-23, PR #6) — mapper exposes `physicalLayout` (`smartgraph` / `satellite` / `regular` / `system`), `physicalMapping.shardFamilies`, and `metadata.multitenancy.{style, tenantKey[], physicalEnforcement}`. Downstream consumers: `tenant_guardrail.multitenancy_physical_enforcement()` labels violations as data-leak vs. translation-quality; `nl2cypher/tenant_scope.py` reads `tenantScope.role` / `tenantScope.tenantField` for denorm-filter scope satisfaction. Still missing from the storage side: disjoint-SmartGraph fixtures in integration tests. The per-tenant EXPLAIN-plan validator (MT-5) shipped in Wave 7 (2026-05-11, changelog above). |
 | 1 | Session | Server-bound `@tenantId`, injected from authenticated session; never trusted from the request body | **Done** (Wave 7, 2026-05-11) — `_Session` carries `tenant_id`/`tenant_key`/`is_admin`; `/connect` validates the bound tenant against the `Tenant` collection; `/nl2cypher` + `/nl2aql` honor session tenant in tenant-user mode (workbench mode preserves body tenant for backward compat). |
 | 2 | LLM | Manifest-aware prompt + few-shot + regex postcheck + retry | **Done** (Wave 4r, 2026-04-20) |
 | 3 | Cypher AST | Algorithmic tenant-predicate injection on the parsed Cypher, before transpilation | **Done** (MT-3, see `multitenant_prd.md` §11) |
