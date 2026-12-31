@@ -180,6 +180,32 @@ def _infer_edge_endpoints(
         return None, None
 
 
+def _tenant_bound(session: _Session) -> bool:
+    return getattr(session, "tenant_id", None) is not None
+
+
+def _tenant_session_refusal(code: str, message: str) -> HTTPException:
+    """The 403 a schema route gives a tenant-bound session it cannot scope."""
+    return HTTPException(
+        status_code=403,
+        detail={"error": "tenant_scope_violation", "code": code, "message": message},
+    )
+
+
+def _withhold_counts(summary: dict[str, Any]) -> dict[str, Any]:
+    """Drop the document and edge counts from a schema summary, in place.
+
+    The counts come from whole collections, so in a tenant-bound session they
+    would give away how much data the other tenants hold.
+    """
+    for ent in summary.get("entities") or []:
+        ent.pop("estimatedCount", None)
+    for rel in summary.get("relationships") or []:
+        rel.pop("edgeCount", None)
+        rel.pop("statistics", None)
+    return summary
+
+
 def _summarize_bundle(db: StandardDatabase, bundle: Any) -> dict[str, Any]:
     """Build the introspect summary (entities/relationships) from a bundle.
 
@@ -313,6 +339,8 @@ def schema_introspect(
         }
 
     result = _summarize_bundle(db, bundle)
+    if _tenant_bound(session):
+        _withhold_counts(result)
     result["status"] = "ready"
     # A recheck may replace this schema in the background: the Workbench polls
     # while ``rechecking`` and swaps in the new one when ``schema_hash`` changes.
@@ -351,17 +379,11 @@ def schema_properties(
     """
     if not _COLLECTION_NAME_RE.fullmatch(collection):
         raise HTTPException(status_code=400, detail="Invalid collection name")
-    if getattr(session, "tenant_id", None) is not None:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "error": "tenant_scope_violation",
-                "code": "NO_MAPPING_FOR_VALIDATION",
-                "message": (
-                    "Sampling a collection reads its documents without tenant "
-                    "scoping, so it is not available in a tenant-bound session."
-                ),
-            },
+    if _tenant_bound(session):
+        raise _tenant_session_refusal(
+            "NO_MAPPING_FOR_VALIDATION",
+            "Sampling a collection reads its documents without tenant "
+            "scoping, so it is not available in a tenant-bound session.",
         )
     t0 = time.perf_counter()
     props = _sample_properties(session.db, collection, sample)
@@ -405,7 +427,17 @@ def schema_statistics(
 
     Returns collection counts, per-entity estimated counts, per-relationship
     fan-out/fan-in metrics, cardinality patterns, and selectivity ratios.
+
+    The statistics count whole collections, every tenant's documents among
+    them, so a tenant-bound session is refused with 403
+    ``UNSCOPED_STATISTICS``.
     """
+    if _tenant_bound(session):
+        raise _tenant_session_refusal(
+            "UNSCOPED_STATISTICS",
+            "Schema statistics count every tenant's documents, so they are "
+            "not available in a tenant-bound session.",
+        )
     from ...schema_acquire import compute_statistics as _compute_stats
     from ...schema_acquire import read_cached_mapping as _read_cached
 

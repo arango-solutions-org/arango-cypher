@@ -34,7 +34,13 @@ from ..models import (
 from ..observability import log_endpoint_timing
 from ..plan_route import execute_plan_response
 from ..registry import _default_registry
-from ..safe_exec import apply_layer4_rewrite, safe_execute_aql
+from ..safe_exec import (
+    apply_layer4_rewrite,
+    safe_execute_aql,
+    safe_explain_aql,
+    withhold_plan_estimates,
+    withhold_scan_counts,
+)
 from ..security import (
     _check_compute_rate_limit,
     _get_session,
@@ -711,9 +717,43 @@ def explain_endpoint(
             detail={"error": _sanitize_error(str(e)), "code": e.code},
         ) from e
 
+    tenant_bound = getattr(session, "tenant_id", None) is not None
+    layer4_changes: list[str] = []
     t_explain = time.perf_counter()
-    with _translate_errors("AQL EXPLAIN failed"):
-        plan = session.db.aql.explain(transpiled.aql, bind_vars=transpiled.bind_vars)
+    if not tenant_bound:
+        run_aql, final_bind = transpiled.aql, transpiled.bind_vars
+        with _translate_errors("AQL EXPLAIN failed"):
+            plan = session.db.aql.explain(run_aql, bind_vars=final_bind)
+    else:
+        # A tenant-bound session sees the plan of the query it would run:
+        # Layer 4's rewrite, certified by Layer 5. The size estimates are
+        # withheld, as they count every tenant's documents.
+        run_aql, run_bind, layer4_changes = _maybe_apply_layer4(
+            session=session,
+            mapping_dict=req.mapping,
+            aql=transpiled.aql,
+            bind_vars=transpiled.bind_vars,
+        )
+        with _translate_errors("AQL EXPLAIN failed"):
+            try:
+                plan, final_bind = safe_explain_aql(
+                    db=session.db,
+                    aql=run_aql,
+                    bind_vars=run_bind,
+                    session=session,
+                    mapping_dict=req.mapping,
+                )
+            except TenantScopeViolation as v:
+                raise _tenant_violation_response(
+                    v, generated_aql=True, example=_inbox_example(req.cypher, run_aql, run_bind)
+                ) from v
+            except ArangoServerError as e:
+                if _is_rejected_aql(e) or _is_unknown_collection(e):
+                    raise _aql_rejected_response(
+                        e, generated_aql=True, example=_inbox_example(req.cypher, run_aql, run_bind)
+                    ) from e
+                raise
+        plan = withhold_plan_estimates(plan)
     explain_ms = round((time.perf_counter() - t_explain) * 1000, 1)
 
     log_endpoint_timing(
@@ -722,13 +762,15 @@ def explain_endpoint(
         translate_ms=translate_ms,
         explain_ms=explain_ms,
         cypher_len=len(req.cypher or ""),
-        aql_len=len(transpiled.aql or ""),
+        aql_len=len(run_aql or ""),
+        tenant_rewrites=len(layer4_changes),
     )
     return {
-        "aql": transpiled.aql,
-        "bind_vars": transpiled.bind_vars,
+        "aql": run_aql,
+        "bind_vars": final_bind,
         "plan": plan,
         "translate_ms": translate_ms,
+        "tenantRewritesAql": layer4_changes,
     }
 
 
@@ -792,6 +834,10 @@ def aql_profile_endpoint(
                 ) from e
             raise
     exec_ms = round((time.perf_counter() - t_exec) * 1000, 1)
+    if getattr(session, "tenant_id", None) is not None:
+        # The scan counts include the other tenants' documents the tenant
+        # FILTER read and dropped.
+        stats = withhold_scan_counts(stats)
 
     log_endpoint_timing(
         "/aql-profile",
