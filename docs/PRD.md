@@ -1841,7 +1841,10 @@ other plan node that reads or changes a collection (writes, which can name a
 document by key, shortest-path and K-paths searches, views, vector search, and
 node types it does not know) is refused in a schema with tenant data
 (`UNCHECKED_PLAN_NODE`), so Cypher writes do not run in such a session until a
-write policy is designed. An admin session, the only kind
+write policy is designed. A collection several entities share (an LPG mapping)
+is guarded as its most guarded entity: tenant-scoped if any entity in it is,
+else the tenant root if it holds one, whatever order the mapping lists them in
+(`safe_exec._collection_to_entity_map`). An admin session, the only kind
 that may run `cross_tenant` queries (MT-7), is granted at `/connect` to a user
 the server lists in `ARANGO_CYPHER_ADMIN_USERS` (empty by default); `isAdmin`
 in the request alone is refused with 403 `admin_not_allowed`.

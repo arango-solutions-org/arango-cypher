@@ -40,6 +40,7 @@ from ..nl2cypher.tenant_ast_cypher import (
     inject_tenant_scope as _inject_tenant_scope_cypher,
 )
 from ..nl2cypher.tenant_scope import (
+    EntityTenantRole,
     TenantScopeManifest,
     analyze_tenant_scope,
 )
@@ -82,7 +83,16 @@ def _metadata(mapping: Any) -> dict[str, Any]:
     return md if isinstance(md, dict) else {}
 
 
-def _collection_to_entity_map(mapping: Any) -> dict[str, str]:
+#: Which entity speaks for a collection several entities share (an LPG
+#: mapping): the one whose rows need the most guarding. A collection that
+#: holds any tenant's rows is scoped as theirs, whatever else it holds.
+_ROLE_PRECEDENCE: dict[EntityTenantRole, int] = {
+    EntityTenantRole.TENANT_SCOPED: 2,
+    EntityTenantRole.TENANT_ROOT: 1,
+}
+
+
+def _collection_to_entity_map(mapping: Any, manifest: TenantScopeManifest) -> dict[str, str]:
     """Map each physical collection name back to its conceptual entity.
 
     Inverts the ``physical_mapping.entities[entity].collectionName``
@@ -90,6 +100,12 @@ def _collection_to_entity_map(mapping: Any) -> dict[str, str]:
     bundles, hand-crafted fixtures) the entity name is assumed to
     double as the collection name — the convention every existing
     test relies on.
+
+    Several entities can share a collection (an LPG mapping). The
+    collection then maps to the entity whose rows need the most guarding,
+    by *manifest*: a tenant-scoped one first, then the tenant root, then
+    the first listed. Which entity comes last in the mapping never decides
+    whether a scan of the collection needs the tenant predicate.
     """
     pm = _physical_mapping(mapping).get("entities") or {}
     if not isinstance(pm, dict):
@@ -100,7 +116,11 @@ def _collection_to_entity_map(mapping: Any) -> dict[str, str]:
             continue
         raw = entry.get("collectionName") if isinstance(entry, dict) else None
         coll = raw if isinstance(raw, str) else entity_name
-        out[coll] = entity_name
+        held = out.get(coll)
+        if held is None or _ROLE_PRECEDENCE.get(manifest.role_of(entity_name), 0) > _ROLE_PRECEDENCE.get(
+            manifest.role_of(held), 0
+        ):
+            out[coll] = entity_name
     return out
 
 
@@ -120,7 +140,7 @@ def _build_validator_inputs(
     manifest = analyze_tenant_scope(mapping)
     md = _metadata(mapping)
     sharding_profile = md.get("shardingProfile") if isinstance(md.get("shardingProfile"), dict) else None
-    coll_to_entity = _collection_to_entity_map(mapping)
+    coll_to_entity = _collection_to_entity_map(mapping, manifest)
     return manifest, sharding_profile, coll_to_entity
 
 
