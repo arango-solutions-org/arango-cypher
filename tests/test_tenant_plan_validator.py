@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -594,20 +595,63 @@ class TestIndexNode:
             bind_vars={"tenantId": "tenant-A-uuid", "tenantKey": "tenant-A-uuid"},
         )
 
-    def test_tenant_key_lookup_on_a_tenant_scoped_collection_is_refused_as_explained(self) -> None:
-        """ArangoDB resolves ``@tenantKey`` to its value in the plan it returns,
-        and Layer 5 replaces only ``@tenantId`` with a sentinel. A lookup by
-        the tenant's key on a tenant-scoped collection therefore carries no
-        tenant predicate Layer 5 can see, and is refused. The live
+    @pytest.mark.parametrize(
+        "key",
+        [{"type": "parameter", "name": "tenantKey"}, {"type": "value", "value": "tenant-A-uuid"}],
+        ids=["parameter", "resolved"],
+    )
+    def test_tenant_key_lookup_on_a_tenant_scoped_collection_is_refused(self, key: dict[str, Any]) -> None:
+        """Only the tenant root may be read by the tenant key: elsewhere a
+        document whose ``_key`` equals it may belong to any tenant. The live
         counterpart is in ``tests/integration/test_tenant_shared_collection_live.py``."""
-        node = self._index_node(
-            collection="Employee",
-            condition=self._dnf([self._eq("_key", {"type": "value", "value": "tenant-A-uuid"})]),
-        )
+        node = self._index_node(collection="Employee", condition=self._dnf([self._eq("_key", key)]))
         plan = _wrap_plan([_singleton_node(), node, _return_node(nid=3)])
         with pytest.raises(TenantScopeViolation) as exc_info:
             _call_validate(plan=plan, bind_vars={"tenantId": "tenant-A-uuid", "tenantKey": "tenant-A-uuid"})
         assert exc_info.value.code == "INDEX_MISSING_TENANT_PREDICATE"
+
+    def _root_lookup_plan(self, key: dict[str, Any]) -> dict[str, Any]:
+        node = self._index_node(collection="Tenant", condition=self._dnf([self._eq("_key", key)]))
+        return _wrap_plan([_singleton_node(), node, _return_node(nid=3)])
+
+    def test_a_tenant_key_bind_other_than_the_sessions_is_refused(self) -> None:
+        plan = self._root_lookup_plan({"type": "parameter", "name": "tenantKey"})
+        with pytest.raises(TenantScopeViolation) as exc_info:
+            _call_validate(plan=plan, bind_vars={"tenantKey": "tenant-B-uuid"})
+        assert exc_info.value.code == "TENANT_BIND_MISMATCH"
+
+    def test_a_resolved_root_key_is_accepted_only_as_the_planned_sentinel(self) -> None:
+        """ArangoDB plans ``@tenantKey`` as its value. Layer 5 plans it as a
+        per-call sentinel, so the sentinel in the plan is the bind and the
+        session's real key, written as a literal, is not."""
+        explained: list[dict[str, Any]] = []
+
+        def explain(aql: str, bind_vars: dict[str, Any] | None = None) -> dict[str, Any]:
+            binds = dict(bind_vars or {})
+            explained.append(binds)
+            key = binds.get("tenantKey", "tenant-A-uuid") if "@tenantKey" in aql else "tenant-A-uuid"
+            return {"plan": self._root_lookup_plan({"type": "value", "value": key})}
+
+        db = SimpleNamespace(aql=SimpleNamespace(explain=explain))
+        kwargs: dict[str, Any] = {
+            "db": db,
+            "manifest": _manifest(),
+            "sharding_profile": _sharding_profile(),
+            "session": _FakeSession(),
+        }
+        validate_plan(
+            aql="FOR t IN Tenant FILTER t._key == @tenantKey RETURN t",
+            bind_vars={"tenantKey": "tenant-A-uuid"},
+            **kwargs,
+        )
+        sentinel = explained[0]["tenantKey"]
+        assert sentinel != "tenant-A-uuid" and sentinel.startswith("__tenant_key_sentinel_")
+
+        with pytest.raises(TenantScopeViolation) as exc_info:
+            validate_plan(
+                aql="FOR t IN Tenant FILTER t._key == 'tenant-A-uuid' RETURN t", bind_vars={}, **kwargs
+            )
+        assert exc_info.value.code == "TENANT_ROOT_UNCONSTRAINED"
 
     @staticmethod
     def _eq(attr: str, rhs: dict[str, Any]) -> dict[str, Any]:

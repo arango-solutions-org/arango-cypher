@@ -6,6 +6,7 @@ Status: **Draft — Phase 1 (MT-0 / MT-1 / MT-5) shipped in Wave 7; Phase 2 (MT-
 ### Changelog
 | Date | Changes |
 |------|---------|
+| 2026-12-31 | **A tenant-bound session reads its own tenant document.** Layer 5 EXPLAINs `@tenantKey` as a sentinel, as it does `@tenantId`, so a real plan's `_key == @tenantKey` on the tenant root is recognised (before, every tenant-root read was refused on ArangoDB). Only the tenant root may be read by the tenant key, and a `tenantKey` bind must be the session's. A traversal from the root document still stops at it (§7.2). Live: `test_tenant_root_live.py`. |
 | 2026-12-31 | **A shared collection is guarded as its most guarded entity.** In an LPG mapping a collection several entities share maps to its `TENANT_SCOPED` entity, else its `TENANT_ROOT`, for both Layer 4 and Layer 5 (§8.5), whatever order the mapping lists them in. |
 | 2026-12-31 | **Counts in a tenant-bound session (§9.4).** `POST /explain` explains the Layer 4 rewrite, certified by Layer 5, without the plan's size estimates; `POST /aql-profile` returns no scan counts; `GET /schema/introspect` serves no document or edge counts; `GET /schema/statistics` refuses with 403 `UNSCOPED_STATISTICS`. |
 | 2026-12-31 | **What the layers guard (§1.3).** The layers keep a tenant-bound session's queries inside its tenant; they are not access control between users, since the caller chooses the tenant (`/connect`, `/session/tenant`), holds the credentials, and sends the mapping. §4.2 records what Layer 1 builds; the summary table, key decisions, §1.1, §2.1 and §8.3 now say so. |
@@ -467,7 +468,9 @@ Walk every AQL AST node:
     lists only the ones the query names, none for a fixed start vertex),
     so it is guarded whenever any of them is tenant-scoped. The PRUNE also
     applies to the start vertex and to global vertices (no tenant field):
-    such a traversal from global data returns nothing in a tenant session.
+    such a traversal from global data, or from the tenant root document
+    (`MATCH (t:Tenant {_key: $tenantKey})-[:R]->(e)`), returns nothing in
+    a tenant session.
 
   LET x = (<subquery>)
     recurse with the same pass; the subquery shares bind-var scope
@@ -557,7 +560,7 @@ def validate(aql: str, bind_vars: dict, session) -> None:
     # Success. Query is safe to execute under this session.
 ```
 
-The pseudocode above is the original design sketch; the shipped walker is a class in `tenant_plan_validator.py` (§8.5). Its scan check, `_has_tenant_predicate`, reads the filter the optimizer fused into the node and the FILTERs directly after it (`guarding_filter_exprs`): each CalculationNode that a FilterNode tests, in the run of calculations and filters that follows the node in plan order. The predicate must compare the node's output variable to `@tenantId` (the bind-var form — literal predicates do not count and are rejected separately). A calculation that no FILTER tests (`LET m = <test>` kept for a `SORT`, or negated by `FILTER NOT m`) does not scope the rows, and nor does a FILTER behind a `SORT`, `LIMIT`, `COLLECT`, subquery or another loop: by then every tenant's rows have been read, and a `LIMIT` has chosen which survive. A traversal's FILTER and a tenant root's `_key == @tenantKey` are read the same way.
+The pseudocode above is the original design sketch; the shipped walker is a class in `tenant_plan_validator.py` (§8.5). Its scan check, `_has_tenant_predicate`, reads the filter the optimizer fused into the node and the FILTERs directly after it (`guarding_filter_exprs`): each CalculationNode that a FilterNode tests, in the run of calculations and filters that follows the node in plan order. The predicate must compare the node's output variable to `@tenantId` (the bind-var form — literal predicates do not count and are rejected separately). A calculation that no FILTER tests (`LET m = <test>` kept for a `SORT`, or negated by `FILTER NOT m`) does not scope the rows, and nor does a FILTER behind a `SORT`, `LIMIT`, `COLLECT`, subquery or another loop: by then every tenant's rows have been read, and a `LIMIT` has chosen which survive. A traversal's FILTER and a tenant root's `_key == @tenantKey` are read the same way. ArangoDB resolves bind values in the plan it returns, so Layer 5 EXPLAINs `@tenantId` and `@tenantKey` as per-call sentinels and reads a sentinel in the plan as the bind: the session's own key written as a literal is not one. Only the tenant root may be read by `_key == @tenantKey`; on any other collection a document with that key may belong to any tenant. A `tenantKey` bind other than the session's is refused (`TENANT_BIND_MISMATCH`), as a `tenantId` one is.
 
 `index_covers_tenant` inspects `node["condition"]` looking for equality on the smartGraphAttribute keyed against `@tenantId`. ArangoDB gives that condition as an OR of AND branches, and every branch must carry the equality (one conjunct of an AND is enough; a `NOT` carries nothing). The `_key == @tenantKey` check for a tenant-root index reads the condition the same way (`_condition_requires`). When the optimizer picks an index on another attribute, the tenant equality is the filter it fuses into the IndexNode instead; that filter (or a calculation) is read as for a scan, through AND only (`expr_scopes_tenant`). Layer 4 decides whether a site is already scoped with these same two functions, so a second pass over its own output adds nothing.
 
@@ -623,7 +626,7 @@ Each refusal is a `TenantScopeViolation` (Layer 5) or `AqlRewriteError` (Layer 4
 | 5 | `TENANT_BIND_MISMATCH` | `@tenantId` differs from the session tenant |
 | 5 | `UNCONSTRAINED_COLLECTION_SCAN` | a tenant-scoped collection is scanned without an `@tenantId` predicate |
 | 5 | `LITERAL_TENANT_PREDICATE` | the tenant predicate is a literal, not the bind parameter |
-| 5 | `TENANT_ROOT_UNCONSTRAINED` | the tenant-root collection is read without `_key == @tenantKey` |
+| 5 | `TENANT_ROOT_UNCONSTRAINED` | the tenant-root collection is read without `_key == @tenantKey` (the session's bind, not a literal) |
 | 5 | `INDEX_MISSING_TENANT_PREDICATE` | an index scan whose condition (or fused filter) does not require the tenant |
 | 5 | `UNCONSTRAINED_TRAVERSAL` | a traversal that is not confined to the tenant (§8.2) |
 | 5 | `UNCHECKED_PLAN_NODE` | a plan node Layer 5 does not check (a write, path search, view, vector search, or an unknown node type) and the schema has tenant data (§8.2) |
@@ -720,6 +723,7 @@ Live suites against a real ArangoDB, each gated on `RUN_INTEGRATION=1` like the 
 - `test_tenant_filter_scope_live.py` — only a FILTER directly after a scan scopes it.
 - `test_tenant_plan_nodes_live.py` — writes, path searches and views refused; 3.12 `JoinNode` lookups checked (needs the 3.12 server, `ARANGO_VECTOR_URL`).
 - `test_tenant_plan_cache_live.py` — plan-shape certification per bind values.
+- `test_tenant_root_live.py` — the session's own tenant document through `/execute`; other keys and literal keys refused.
 - `test_tenant_shared_collection_live.py` — a shared LPG collection is guarded in every order of the mapping's entities.
 - `test_tenant_counts_live.py` — `POST /explain` and `POST /aql-profile` for a tenant-bound session: no size estimates or scan counts.
 

@@ -256,13 +256,20 @@ def validate_plan(
             return
 
     tenant_sentinel: str | None = None
+    tenant_key_sentinel: str | None = None
     if plan_override is not None:
         plan = plan_override
     else:
+        # ArangoDB resolves bind values in the plan it returns, so the
+        # session's binds are planned as per-call sentinels: a sentinel in
+        # the plan is the bind, any other literal is the caller's.
         explain_bind_vars = dict(bind_vars or {})
         if "tenantId" in explain_bind_vars:
             tenant_sentinel = f"__tenant_sentinel_{uuid4().hex}__"
             explain_bind_vars["tenantId"] = tenant_sentinel
+        if "tenantKey" in explain_bind_vars:
+            tenant_key_sentinel = f"__tenant_key_sentinel_{uuid4().hex}__"
+            explain_bind_vars["tenantKey"] = tenant_key_sentinel
         try:
             result = db.aql.explain(aql, bind_vars=explain_bind_vars)
         except Exception as exc:
@@ -319,6 +326,7 @@ def validate_plan(
         sharding_profile=sharding_profile or {},
         collection_to_entity=collection_to_entity or {},
         tenant_sentinel=tenant_sentinel,
+        tenant_key_sentinel=tenant_key_sentinel,
     )
     touches_tenant_data = walker.classify_touches_tenant_data(nodes)
 
@@ -416,6 +424,19 @@ def _enforce_tenant_bindvars(
         _log_violation(violation, session=session)
         raise violation
 
+    # A tenant-root lookup is certified as keyed by @tenantKey, so the key
+    # it runs with must be the session's.
+    session_key = getattr(session, "tenant_key", None)
+    if "tenantKey" in bind_vars and bind_vars["tenantKey"] != session_key:
+        bv_key = bind_vars["tenantKey"]
+        violation = TenantScopeViolation(
+            code="TENANT_BIND_MISMATCH",
+            message=f"bind_vars['tenantKey']={bv_key!r} does not match session.tenant_key={session_key!r}",
+            **digests,
+        )
+        _log_violation(violation, session=session)
+        raise violation
+
 
 # ---------------------------------------------------------------------------
 # Plan walker (the heart of Layer 5)
@@ -434,6 +455,8 @@ class _PlanWalker:
     # one. ``None`` on the ``plan_override`` path (no EXPLAIN ran) — the
     # matchers then accept only ``parameter``-typed ``@tenantId`` nodes.
     tenant_sentinel: str | None = None
+    # The same for ``tenantKey``, which keys a tenant-root lookup.
+    tenant_key_sentinel: str | None = None
 
     _nodes: list[Any] = field(default_factory=list)
     _nodes_by_id: dict[Any, dict[str, Any]] = field(default_factory=dict)
@@ -658,7 +681,7 @@ class _PlanWalker:
             return
         role = self._role_of_collection(coll)
         if role is EntityTenantRole.TENANT_ROOT:
-            if _index_keyed_by_tenant_key(node):
+            if _index_keyed_by_tenant_key(node, sentinel=self.tenant_key_sentinel):
                 return
             violation = TenantScopeViolation(
                 code="TENANT_ROOT_UNCONSTRAINED",
@@ -668,16 +691,9 @@ class _PlanWalker:
             _log_violation(violation, session=session)
             raise violation
 
-        if _index_keyed_by_tenant_key(node):
-            # Matches only the parameter form of ``_key == @tenantKey``.
-            # ArangoDB resolves bind values in the plan it returns, and
-            # validate_plan's EXPLAIN gives only @tenantId a sentinel, so on
-            # a real plan a lookup by the tenant key on a tenant-scoped
-            # collection does not match here and is refused below
-            # (tests/integration/test_tenant_shared_collection_live.py pins
-            # it). Giving @tenantKey a sentinel too makes this branch live:
-            # first limit it to the collections a tenant-key lookup may read.
-            return
+        # A lookup by the tenant key is accepted on the tenant root only:
+        # elsewhere a document whose _key equals the tenant key may belong
+        # to any tenant.
 
         tenant_field = self._tenant_field_for(coll)
         # The tenant equality is in the index condition on every branch, or
@@ -850,9 +866,11 @@ class _PlanWalker:
         if not outvar:
             return False
         for calc in _guarding_calcs(self._nodes, enum_node):
-            if _calc_matches_key_eq_bindvar(calc, outvar, "tenantKey"):
+            if _calc_matches_key_eq_session_bind(
+                calc, outvar, "tenantKey", sentinel=self.tenant_key_sentinel
+            ):
                 return True
-            if _calc_matches_tenant_eq_bindvar(calc, outvar, "_key"):
+            if _calc_matches_key_eq_session_bind(calc, outvar, "tenantId", sentinel=self.tenant_sentinel):
                 return True
         return False
 
@@ -923,23 +941,6 @@ def _compare_eq_subnodes(expr: dict[str, Any]) -> tuple[dict[str, Any], dict[str
     return subs[0], subs[1]
 
 
-def _calc_matches_tenant_eq_bindvar(
-    calc: dict[str, Any],
-    var_name: str,
-    attr: str,
-) -> bool:
-    """``CalculationNode`` whose expression is
-    ``<var_name>.<attr> == @tenantId`` (either operand order)."""
-    expr = _expr(calc)
-    sides = _compare_eq_subnodes(expr)
-    if sides is None:
-        return False
-    lhs, rhs = sides
-    return (
-        _is_attribute_access_on(lhs, var_name=var_name, attr=attr) and _is_bindvar_named(rhs, "tenantId")
-    ) or (_is_attribute_access_on(rhs, var_name=var_name, attr=attr) and _is_bindvar_named(lhs, "tenantId"))
-
-
 def _calc_matches_tenant_eq_literal(
     calc: dict[str, Any],
     var_name: str,
@@ -950,7 +951,7 @@ def _calc_matches_tenant_eq_literal(
 
     Treats the equality as symmetric and only fires when the literal
     operand is a ``value`` node — bind-var equality returns None and
-    is the path :func:`_calc_matches_tenant_eq_bindvar` accepts.
+    is the path :func:`_is_tenant_value_operand` accepts.
     """
     expr = _expr(calc)
     sides = _compare_eq_subnodes(expr)
@@ -974,11 +975,14 @@ def _is_tenant_value_operand(expr: dict[str, Any], *, sentinel: str | None) -> b
     the sentinel — including ``None`` sentinel — is rejected so a
     caller cannot smuggle another tenant's id as a literal.
     """
-    if _is_bindvar_named(expr, "tenantId"):
+    return _is_session_bind_operand(expr, "tenantId", sentinel=sentinel)
+
+
+def _is_session_bind_operand(expr: dict[str, Any], name: str, *, sentinel: str | None) -> bool:
+    """The ``@<name>`` bind parameter, or the *sentinel* it was planned as."""
+    if _is_bindvar_named(expr, name):
         return True
-    if sentinel is not None and _is_value_literal(expr) and _value_of_literal(expr) == sentinel:
-        return True
-    return False
+    return sentinel is not None and _is_value_literal(expr) and _value_of_literal(expr) == sentinel
 
 
 def _eq_scopes_tenant(
@@ -1111,20 +1115,24 @@ def _expr_mismatching_tenant_literal(
     return None
 
 
-def _calc_matches_key_eq_bindvar(
+def _calc_matches_key_eq_session_bind(
     calc: dict[str, Any],
     var_name: str,
     bindvar_name: str,
+    *,
+    sentinel: str | None,
 ) -> bool:
-    expr = _expr(calc)
-    sides = _compare_eq_subnodes(expr)
+    """``<var_name>._key == @<bindvar_name>`` (or its sentinel), either order."""
+    sides = _compare_eq_subnodes(_expr(calc))
     if sides is None:
         return False
     lhs, rhs = sides
     return (
-        _is_attribute_access_on(lhs, var_name=var_name, attr="_key") and _is_bindvar_named(rhs, bindvar_name)
+        _is_attribute_access_on(lhs, var_name=var_name, attr="_key")
+        and _is_session_bind_operand(rhs, bindvar_name, sentinel=sentinel)
     ) or (
-        _is_attribute_access_on(rhs, var_name=var_name, attr="_key") and _is_bindvar_named(lhs, bindvar_name)
+        _is_attribute_access_on(rhs, var_name=var_name, attr="_key")
+        and _is_session_bind_operand(lhs, bindvar_name, sentinel=sentinel)
     )
 
 
@@ -1196,25 +1204,27 @@ def _condition_requires(cond: Any, leaf: Any) -> bool:
     return False
 
 
-def _index_keyed_by_tenant_key(node: dict[str, Any]) -> bool:
-    """IndexNode condition references ``_key == @tenantKey``."""
+def _index_keyed_by_tenant_key(node: dict[str, Any], *, sentinel: str | None = None) -> bool:
+    """IndexNode condition requires ``_key == @tenantKey`` (or its *sentinel*)."""
     outvar = _outvar_name(node)
     if not outvar:
         return False
     cond = node.get("condition")
-    return _condition_keyed_by_tenant_key(cond, outvar=outvar)
+    return _condition_keyed_by_tenant_key(cond, outvar=outvar, sentinel=sentinel)
 
 
-def _condition_keyed_by_tenant_key(cond: Any, *, outvar: str) -> bool:
+def _condition_keyed_by_tenant_key(cond: Any, *, outvar: str, sentinel: str | None = None) -> bool:
     def key_eq(node: dict[str, Any]) -> bool:
         sides = _compare_eq_subnodes(node)
         if sides is None:
             return False
         lhs, rhs = sides
         return (
-            _is_attribute_access_on(lhs, var_name=outvar, attr="_key") and _is_bindvar_named(rhs, "tenantKey")
+            _is_attribute_access_on(lhs, var_name=outvar, attr="_key")
+            and _is_session_bind_operand(rhs, "tenantKey", sentinel=sentinel)
         ) or (
-            _is_attribute_access_on(rhs, var_name=outvar, attr="_key") and _is_bindvar_named(lhs, "tenantKey")
+            _is_attribute_access_on(rhs, var_name=outvar, attr="_key")
+            and _is_session_bind_operand(lhs, "tenantKey", sentinel=sentinel)
         )
 
     return _condition_requires(cond, key_eq)

@@ -1856,7 +1856,11 @@ node types it does not know) is refused in a schema with tenant data
 write policy is designed. A collection several entities share (an LPG mapping)
 is guarded as its most guarded entity: tenant-scoped if any entity in it is,
 else the tenant root if it holds one, whatever order the mapping lists them in
-(`safe_exec._collection_to_entity_map`).
+(`safe_exec._collection_to_entity_map`). A session reads its own tenant
+document as `MATCH (t:Tenant {_key: $tenantKey})`: Layer 5 plans `@tenantKey`,
+like `@tenantId`, as a per-call sentinel to tell the session's bind from a
+literal, accepts a lookup by it on the tenant root only, and refuses a
+`tenantKey` bind other than the session's.
 A tenant-bound session is given no figure that
 counts every tenant's documents: `POST /explain` shows it the plan of the query
 it would run (Layer 4's rewrite, certified by Layer 5) without the plan's size
