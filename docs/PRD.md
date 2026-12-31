@@ -464,7 +464,9 @@ the clipboard is unavailable, the full report is shown selected for copying).
 types. It produces a `MappingBundle` (conceptual schema + physical mapping +
 metadata). When the analyzer is unavailable, a heuristic fallback runs and emits
 an `ANALYZER_NOT_INSTALLED` warning; the service refuses to start on a heuristic
-bundle unless `ARANGO_CYPHER_ALLOW_HEURISTIC=1`.
+bundle unless `ARANGO_CYPHER_ALLOW_HEURISTIC=1`. The heuristic samples documents to infer
+property types, roles and sentinels, but copies no document value into the
+mapping: the mapping is cached in the database and served to every session.
 
 **The supported analyzer band is declared in `pyproject.toml`, not here.** It
 admits the analyzer's current minor (and the previous one while a coordinated

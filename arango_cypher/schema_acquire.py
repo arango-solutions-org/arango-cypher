@@ -936,10 +936,6 @@ _SENTINEL_MIN_SHARE = 0.02
 # Numeric-like detection: share of non-sentinel strings that parse as numbers.
 _NUMERIC_LIKE_MIN_SHARE = 0.8
 
-# How many distinct sample values to keep per property for LLM context.
-_SAMPLE_VALUES_KEEP = 4
-_SAMPLE_VALUE_MAXLEN = 48
-
 
 def _is_sentinel_token(s: str) -> bool:
     """Return True if ``s`` is a well-known null-sentinel string."""
@@ -1049,12 +1045,17 @@ def _profile_property_values(
     values: list[Any],
     total_docs: int,
 ) -> dict[str, Any]:
-    """Compute type / sentinel / numeric-like / sample metadata for one field.
+    """Compute type / sentinel / numeric-like / role metadata for one field.
 
     ``values`` is the list of raw values observed for this field across the
     sampled documents (same length as the number of docs where the field
     was present). ``total_docs`` is the total number of sampled docs
     (so ``required`` can be derived).
+
+    No document value is copied into the result: the profile ends up in the
+    mapping, which is cached in the database and served to every session of
+    it, while the sample was read without tenant scoping. ``sentinelValues``
+    holds only tokens from the fixed :data:`_SENTINEL_TOKENS` list.
     """
     if not values:
         return {"field": "", "type": "string"}
@@ -1089,29 +1090,12 @@ def _profile_property_values(
         if numeric_hits / len(non_sentinel_strings) >= _NUMERIC_LIKE_MIN_SHARE:
             numeric_like = True
 
-    sample_values: list[str] = []
-    seen: set[str] = set()
-    for v in values:
-        if not isinstance(v, str):
-            continue
-        if _is_sentinel_token(v):
-            continue
-        key = v[:_SAMPLE_VALUE_MAXLEN]
-        if key in seen:
-            continue
-        seen.add(key)
-        sample_values.append(key)
-        if len(sample_values) >= _SAMPLE_VALUES_KEEP:
-            break
-
     out: dict[str, Any] = {"type": dominant_type}
     out["role"] = _classify_property_role(values, dominant_type, numeric_like)
     if sentinel_values:
         out["sentinelValues"] = sentinel_values
     if numeric_like:
         out["numericLike"] = True
-    if sample_values:
-        out["sampleValues"] = sample_values
     if total_docs and len(values) == total_docs:
         out["required"] = True
     return out
@@ -1126,8 +1110,9 @@ def _sample_properties(
 
     Each entry contains the property ``name`` plus data-quality metadata:
     ``type``, ``sentinelValues`` (string sentinels like 'NULL'),
-    ``numericLike`` (non-sentinel string values parse as numbers), and
-    ``sampleValues`` (a few representative values for LLM context).
+    ``numericLike`` (non-sentinel string values parse as numbers), ``role``
+    and ``required``. No document value is kept (see
+    :func:`_profile_property_values`).
     """
     try:
         cursor = db.aql.execute(
@@ -1485,7 +1470,7 @@ def _props_to_pm_props(props: list[dict[str, Any]]) -> dict[str, dict[str, Any]]
         if not name:
             continue
         entry: dict[str, Any] = {"field": p.get("field", name), "type": p.get("type", "string")}
-        for k in ("sentinelValues", "numericLike", "sampleValues", "required", "role"):
+        for k in ("sentinelValues", "numericLike", "required", "role"):
             if k in p:
                 entry[k] = p[k]
         out[name] = entry
@@ -1718,7 +1703,7 @@ def _build_heuristic_mapping(db: StandardDatabase, schema_type: str) -> MappingB
     def _props_to_pm(props: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """Convert property list to physical-mapping properties dict.
 
-        Preserves data-quality hints (sentinelValues, numericLike, sampleValues)
+        Preserves data-quality hints (sentinelValues, numericLike, required)
         and the semantic ``role`` emitted by :func:`_sample_properties` so
         downstream layers (entity resolver, NL prompts, result rendering) can
         surface them.
@@ -1732,7 +1717,7 @@ def _build_heuristic_mapping(db: StandardDatabase, schema_type: str) -> MappingB
                 "field": p.get("field", name),
                 "type": p.get("type", "string"),
             }
-            for k in ("sentinelValues", "numericLike", "sampleValues", "required", "role"):
+            for k in ("sentinelValues", "numericLike", "required", "role"):
                 if k in p:
                     entry[k] = p[k]
             out[name] = entry
