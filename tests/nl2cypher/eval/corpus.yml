@@ -285,3 +285,15 @@ cases:
       - "(?is)REVIEWED"
     category: multi_hop
 
+
+  # Issue #33: the seeded Northwind data has no supplier in Germany, so the
+  # only match for "Germny" is Customer.country. The resolution corrects the
+  # value, but the query must stay on Supplier.
+  - id: eval_043
+    mapping_fixture: northwind_pg
+    question: "Show suppliers from Germny"
+    expected_patterns:
+      - "(?is):Supplier\\b"
+      - "(?is)country.*=.*['\"]Germany['\"]"
+      - "(?is)\\A(?!.*:Customer\\b)"
+    category: typo

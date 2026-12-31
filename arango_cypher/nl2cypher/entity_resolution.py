@@ -292,6 +292,13 @@ class ResolvedEntity:
     # consistent with the relationships in its query (e.g. Has_Stake_In's
     # domain) instead of being locked to whichever label sorted first.
     alt_labels: tuple[str, ...] = ()
+    # The labels the question names ("suppliers" -> Supplier), when the match
+    # is on none of them: "Show suppliers from Germny" matching only
+    # Customer.country. The value is still the right spelling, but the label
+    # is not what was asked, so the prompt renders a value correction only
+    # (issue #33). Empty when the question names no label or the match is on
+    # one it names.
+    question_labels: tuple[str, ...] = ()
 
 
 _FUZZY_INDEX_TYPES: frozenset[str] = frozenset({"inverted", "arangosearch"})
@@ -677,13 +684,20 @@ class EntityResolver:
         on ``Supplier``, not on whichever label the mapping lists first. A
         strictly better match on another label still wins.
         """
+        named = self._labels_named_in(question, labels)
+        return named + [label for label in labels if label not in named]
+
+    @staticmethod
+    def _labels_named_in(question: str, labels: list[str]) -> list[str]:
+        """The *labels* the question names ("suppliers" → Supplier), in the
+        order it names them."""
         by_name = {label.lower(): label for label in labels}
         named: list[str] = []
         for word in re.findall(r"[^\W\d_]+", question):
             label = _entity_stem_match(word, by_name)
             if label is not None and label not in named:
                 named.append(label)
-        return named + [label for label in labels if label not in named]
+        return named
 
     def resolve(self, question: str) -> list[ResolvedEntity]:
         """Resolve each extracted candidate against the database.
@@ -705,7 +719,9 @@ class EntityResolver:
             self._cache[cache_key] = []
             return []
 
-        labels = self._named_labels_first(question, self._entity_labels())
+        all_labels = self._entity_labels()
+        named = self._labels_named_in(question, all_labels)
+        labels = named + [label for label in all_labels if label not in named]
         deadline = time.monotonic() + self.total_budget if self.total_budget > 0 else None
         resolved: list[ResolvedEntity] = []
         for mention in candidates:
@@ -720,6 +736,8 @@ class EntityResolver:
                 break
             best = self._resolve_single(mention, labels, deadline=deadline)
             if best is not None and best.score >= self.min_score:
+                if named and best.label not in named and not set(best.alt_labels) & set(named):
+                    best.question_labels = tuple(named)
                 resolved.append(best)
 
         self._cache[cache_key] = resolved
@@ -1200,6 +1218,15 @@ class EntityResolver:
         """
         out: list[str] = []
         for r in resolved:
+            if r.question_labels:
+                asked = ", ".join(r.question_labels)
+                out.append(
+                    f'"{r.mention}" → "{r.value}" (similarity {r.score:.2f}) — VALUE ONLY: '
+                    f"the closest stored value is in {r.label}.{r.property}, but the question "
+                    f"asks about {asked}. Keep the labels the question asks about and use "
+                    f'"{r.value}" as the value; do not switch to {r.label}.'
+                )
+                continue
             line = f'"{r.mention}" → {r.label}.{r.property} = "{r.value}" (similarity {r.score:.2f})'
             if r.alt_labels:
                 all_labels = ", ".join((r.label, *r.alt_labels))

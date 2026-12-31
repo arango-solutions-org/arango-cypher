@@ -563,6 +563,79 @@ class TestQuestionNamedLabels:
         assert [h.label for h in hits] == ["Customer"]
 
 
+class TestValueOnlyResolution:
+    """Issue #33: a match on a label the question does not name corrects the
+    value only; it must not tell the model to switch labels."""
+
+    @staticmethod
+    def _only(collection: str, score: float = 0.77):
+        def responder(aql: str, bind_vars: dict[str, Any]):
+            if (
+                bind_vars.get("field") == "country"
+                and bind_vars.get("@c") == collection
+                and "LEVENSHTEIN_DISTANCE" in aql
+                and "REGEX_SPLIT" not in aql
+            ):
+                return [{"value": "Germany", "score": score}]
+            return []
+
+        return responder
+
+    def test_a_match_only_on_another_label_is_value_only(self) -> None:
+        db = _FakeDb(self._only("customers"))
+        [hit] = EntityResolver(db=db, mapping=shop_mapping()).resolve("Show suppliers from Germny")
+        assert (hit.label, hit.property, hit.value) == ("Customer", "country", "Germany")
+        assert hit.question_labels == ("Supplier",)
+
+    def test_a_strictly_better_match_on_another_label_is_value_only(self) -> None:
+        db = _FakeDb(TestQuestionNamedLabels._both_hold_germany({"customers": 0.77, "suppliers": 0.6}))
+        [hit] = EntityResolver(db=db, mapping=shop_mapping()).resolve("Show suppliers from Germny")
+        assert hit.label == "Customer"
+        assert hit.question_labels == ("Supplier",)
+
+    def test_a_match_on_the_named_label_is_not_value_only(self) -> None:
+        db = _FakeDb(self._only("suppliers"))
+        [hit] = EntityResolver(db=db, mapping=shop_mapping()).resolve("Show suppliers from Germny")
+        assert hit.label == "Supplier"
+        assert hit.question_labels == ()
+
+    def test_a_question_naming_no_label_is_not_value_only(self) -> None:
+        db = _FakeDb(self._only("customers"))
+        [hit] = EntityResolver(db=db, mapping=shop_mapping()).resolve("Who is in Germny?")
+        assert hit.label == "Customer"
+        assert hit.question_labels == ()
+
+    def test_an_exact_match_also_held_by_the_named_label_is_not_value_only(self) -> None:
+        db = _FakeDb(TestQuestionNamedLabels._both_hold_germany({"customers": 1.0, "suppliers": 1.0}))
+        resolver = EntityResolver(db=db, mapping=shop_mapping())
+        # Customer is probed first only when the question names no label; name
+        # both so the exact match lands on Customer with Supplier tied.
+        [hit] = resolver.resolve("Show customers and suppliers in Germany")
+        assert hit.label == "Customer"
+        assert hit.question_labels == ()
+
+    def test_the_value_only_line_names_the_value_and_not_the_label_to_use(self) -> None:
+        resolver = EntityResolver(mapping=shop_mapping())
+        hit = ResolvedEntity(
+            mention="Germny",
+            label="Customer",
+            property="country",
+            value="Germany",
+            score=0.77,
+            question_labels=("Supplier",),
+        )
+        [line] = resolver.format_prompt_section([hit])
+        assert line.startswith('"Germny" → "Germany" (similarity 0.77) — VALUE ONLY')
+        assert "Customer.country =" not in line
+        assert "asks about Supplier" in line
+        assert "do not switch to Customer" in line
+
+    def test_the_prompt_explains_value_only_lines(self) -> None:
+        rendered = PromptBuilder(schema_summary="SCHEMA", resolved_entities=["x"]).render_system()
+        assert "VALUE ONLY" in rendered
+        assert "keep the labels the" in rendered
+
+
 class TestWordLevelPass:
     """Pass 3: a typo in one word of a longer value ("Matrx" → "The Matrix")."""
 
