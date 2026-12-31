@@ -93,7 +93,7 @@ from .tenant_plan_collections import (
     traversal_tenant_fields,
 )
 from .tenant_plan_functions import find_refused_call
-from .tenant_plan_nodes import find_unchecked_node, join_members
+from .tenant_plan_nodes import find_service_collection, find_unchecked_node, join_members
 
 logger = logging.getLogger(__name__)
 
@@ -335,6 +335,14 @@ def validate_plan(
         unchecked = find_unchecked_node(nodes)
         if unchecked is not None:
             violation = TenantScopeViolation(code=unchecked.code, message=unchecked.message, **digests)
+            _log_violation(violation, session=session)
+            raise violation
+        # The service's schema cache and mined examples: no tenant field, all tenants' data.
+        service_access = find_service_collection(plan, nodes)
+        if service_access is not None:
+            violation = TenantScopeViolation(
+                code=service_access.code, message=service_access.message, **digests
+            )
             _log_violation(violation, session=session)
             raise violation
 
