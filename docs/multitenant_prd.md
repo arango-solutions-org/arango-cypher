@@ -8,6 +8,7 @@ Status: **Draft — Phase 1 (MT-0 / MT-1 / MT-5) shipped in Wave 7; Phase 2 (MT-
 |------|---------|
 | 2026-12-31 | **A shared collection is guarded as its most guarded entity.** In an LPG mapping a collection several entities share maps to its `TENANT_SCOPED` entity, else its `TENANT_ROOT`, for both Layer 4 and Layer 5 (§8.5), whatever order the mapping lists them in. |
 | 2026-12-31 | **Counts in a tenant-bound session (§9.4).** `POST /explain` explains the Layer 4 rewrite, certified by Layer 5, without the plan's size estimates; `POST /aql-profile` returns no scan counts; `GET /schema/introspect` serves no document or edge counts; `GET /schema/statistics` refuses with 403 `UNSCOPED_STATISTICS`. |
+| 2026-12-31 | **What the layers guard (§1.3).** The layers keep a tenant-bound session's queries inside its tenant; they are not access control between users, since the caller chooses the tenant (`/connect`, `/session/tenant`), holds the credentials, and sends the mapping. §4.2 records what Layer 1 builds; the summary table, key decisions, §1.1, §2.1 and §8.3 now say so. |
 | 2026-12-26 | **Layer 5 refuses plan nodes it does not check.** In a schema with tenant data, a plan node that is neither checked nor a pass-through is refused (`UNCHECKED_PLAN_NODE`, `tenant_plan_nodes.py`): writes, path searches, views, vector search and unknown node types. Writes do not run in such a session until a write policy is designed (§13 item 4). A 3.12 `JoinNode` is checked, and rewritten by Layer 4, through its index lookups. |
 | 2026-12-26 | **Only a FILTER directly after a scan scopes it.** Layer 4 and Layer 5 read a tenant test as scoping a node only from the filter fused into it and the FILTERs directly after it (`guarding_filter_exprs`); one the query only computes, or a FILTER behind a `SORT`, `LIMIT`, `COLLECT`, subquery or another loop, does not count. |
 | 2026-12-26 | **Docs consistency pass.** Layer 4 row in the layer table now reads Done (it already did in §11). §7.4 and §8.5 give the shipped functions; §8.7 lists the refusal codes; §12.2 names the live suites that exist; §12.4 marks the benchmark script as planned. `safe_execute` is cited from the arango-query-core package. |
@@ -32,12 +33,12 @@ When the `arango-cypher-py` service is deployed against a multi-tenant ArangoDB 
 
 These are classified as **data-leak-class defects**, not translation-quality nits. The existing tenant guardrail (Wave 4r, shipped 2026-04-20) addresses them with a prompt + regex-postcheck + LLM retry loop — necessary but insufficient, because it relies on the LLM eventually doing the right thing.
 
-This PRD specifies a six-layer defense-in-depth architecture that makes cross-tenant data leakage **structurally impossible**, independent of LLM behavior:
+This PRD specifies a six-layer defense-in-depth architecture that keeps every query of a tenant-bound session inside its tenant, **structurally**, independent of LLM behavior. The layers are a guardrail for the tenant a caller chooses, not access control between the database's users (§1.3):
 
 | # | Layer | Mechanism | Status |
 |---|---|---|---|
 | 0 | Storage | Disjoint SmartGraphs (per-tenant shard key) + satellite collections (tenant-independent reference data) | **Partial** — `metadata.shardingProfile` / `multitenancy` / `shardFamilies` adopted from analyzer ≥0.5.0 (see §3) |
-| 1 | Session | Server-bound `@tenantId`, injected from authenticated session; never trusted from the request body | **Done** (Wave 7, MT-1) — `POST /connect` validates and stores tenant; body tenant ignored in tenant-user mode |
+| 1 | Session | `@tenantId` is the session's tenant, injected by the server; a query's request body cannot override it | **Done** (Wave 7, MT-1) — the caller binds the tenant at `POST /connect` or `POST /session/tenant`, checked to exist in `Tenant`; body tenant ignored in tenant-user mode. Binding it from an authenticated identity is not built (§4.2) |
 | 2 | LLM | Manifest-aware prompt + few-shot + regex postcheck + retry | **Done** (Wave 4r, 2026-04-20) |
 | 3 | Cypher AST | Algorithmic tenant-predicate injection on the parsed Cypher, before transpilation | **Done** — core MT-3a (Wave 8, PR #30); service-route wiring MT-3b (2026-07-05) via `apply_layer3_rewrite` in `/nl2cypher` |
 | 4 | AQL AST | Tenant-predicate injection on the transpiled AQL; covers the NL→AQL direct path and `/execute-aql` | **Done** (Wave 8, MT-4, PR #30) — `tenant_ast_aql.py`; wired via `apply_layer4_rewrite` |
@@ -46,7 +47,8 @@ This PRD specifies a six-layer defense-in-depth architecture that makes cross-te
 
 **Key decisions:**
 
-- **Layer 5 is the security boundary.** Layers 3 and 4 exist for transparency (the user sees the rewritten Cypher/AQL), developer ergonomics, and defense-in-depth — but the only check that matters for audit is the EXPLAIN-plan validator. If Layer 5 passes, the query is safe by the definition of "safe" below; if it fails, the query does not run.
+- **A guardrail, not access control.** The caller chooses the session's tenant and holds the database credentials, so the layers keep an honest caller's queries inside the chosen tenant; separating tenants' users from each other is the job of ArangoDB permissions or a gateway in front of the service (§1.3).
+- **Layer 5 is the security boundary** for the queries of a tenant-bound session. Layers 3 and 4 exist for transparency (the user sees the rewritten Cypher/AQL), developer ergonomics, and defense-in-depth — but the only check that matters for audit is the EXPLAIN-plan validator. If Layer 5 passes, the query is safe by the definition of "safe" below; if it fails, the query does not run.
 - **Fail-closed everywhere.** Unknown entity labels, missing manifest entries, unparseable plans, and any ambiguity cause refusal, not a permissive fallback. The only way to relax the boundary is an explicit admin role with its own audited pipeline (§8).
 - **The LLM is never trusted.** Layer 2 reduces retry burden on Layers 3–5 but is not counted as a defense for audit purposes.
 - **Storage layout is a schema-mapper concern.** The mapper must surface each collection's `physicalLayout.kind` (`smartgraph` / `satellite` / `regular` / `system`), `smartGraphAttribute`, `isDisjoint`, and `graphName`, plus each entity's `tenantScope.scopingPathFromTenant`. Everything downstream reads from this manifest.
@@ -58,7 +60,7 @@ This PRD specifies a six-layer defense-in-depth architecture that makes cross-te
 
 ### 1.1 Threat model
 
-The service runs against an ArangoDB database holding data for multiple tenants. Users authenticate into a specific tenant. Each session has a single bound tenant identifier. The threat model covers:
+The service runs against an ArangoDB database holding data for multiple tenants. Each session is bound to at most one tenant, which the caller chooses (§1.3). The threat model covers what a query of a tenant-bound session can read:
 
 | ID | Threat | Defeated by |
 |---|---|---|
@@ -90,6 +92,16 @@ A query is **safe** if, for every collection it reads, one of the following hold
 
 All other cases are **unsafe** and must be refused before execution.
 
+### 1.3 What the layers guard, and what they do not
+
+The layers keep every query of a tenant-bound session inside that session's tenant, whatever the LLM writes and whatever AQL the caller submits. That makes them a guardrail for callers who use the service as intended: an analyst, an NL front end or an agent working on one tenant's data cannot reach another tenant's data by a missing filter, a literal, a traversal or a bind value. They are not access control between the database's users:
+
+- **The caller chooses the tenant.** `POST /connect` takes `tenantId` / `tenantKey`, and `POST /session/tenant` rebinds the session or clears it. The service checks only that the tenant's document exists in `Tenant`. A platform session (`POST /connect/platform`) starts unbound.
+- **The caller holds the credentials.** A session runs as the ArangoDB user who connected, or as the platform user. That user can read whatever ArangoDB grants them, through an unbound session or any other client.
+- **The schema comes with the request.** Layers 4 and 5 build the tenant manifest from the mapping sent with each query.
+
+So keeping one tenant's users out of another tenant's data is a deployment's job, not this service's: give each tenant's users an ArangoDB user whose permissions cover only that tenant's data (a database per tenant, or collection-level grants), or put a gateway in front of the service that authenticates the user and binds the tenant and the mapping on the server. Binding the tenant from an authenticated identity inside the service (§4.2) is not built.
+
 ---
 
 ## 2) Architecture
@@ -97,7 +109,7 @@ All other cases are **unsafe** and must be refused before execution.
 ### 2.1 Pipeline (corrected layer order)
 
 ```
-[Authenticated session]         ── Layer 1 (server-bound, never user input)
+[Session]                       ── Layer 1 (bound per session, never from a query's body)
          │
          ▼   tenant_id, tenant_key
 [NL]
@@ -267,6 +279,8 @@ All four blocks are consumed lazily — a missing block is silently treated as "
 The tenant identifier used for every query in a session is set at authentication time and is **never** sourced from the request body thereafter. The service's existing `tenant_context` HTTP payload (used by `/nl2cypher` and `/nl2aql`) becomes a **debug-only input**, controlled by an explicit server-side flag.
 
 ### 4.2 Changes
+
+**Status (2026-12-31).** Built: the explicit `tenantId` / `tenantKey` on `POST /connect` and `POST /session/tenant`, checked to exist in `Tenant`, and the tenant-user-mode handling of a body `tenant_context` (item 2). Not built: checking that the user may access the tenant, and binding the tenant from a token claim or a platform header. The caller chooses the tenant (§1.3).
 
 1. **Session model.** Extend the authenticated session (see `_get_session` in `service.py`) to carry `tenant_id: str` and `tenant_key: str` set at `/connect`. The identifier source is one of:
    - An explicit `tenantId` parameter on `/connect`, validated against a tenant the authenticated user is authorised to access.
@@ -554,6 +568,8 @@ The walk checks scans (`EnumerateCollectionNode`), index lookups (`IndexNode`), 
 Some reads touch no collection the walk can check: `DOCUMENT()` returns any document whose id it is given, `CALL()` / `APPLY()` call a function named at run time (`DOCUMENT` among them), and a user-defined function runs JavaScript that can read any document. Collection-level calls are the same: `COLLECTION_COUNT()` counts a whole collection (EXPLAIN gives `LENGTH(collection)` and `COUNT(collection)`, with a bare or `@@` collection argument, as this call), `COLLECTIONS()` lists every collection and `PREGEL_RESULT()` returns a Pregel job's results. EXPLAIN shows each only as a `function call` / `user function call` inside an expression, of a CalculationNode, a fused FILTER or a PRUNE. In a schema with any tenant-scoped collection (`schema_touches_tenant`), Layer 5 refuses the first such call anywhere in the plan (`find_refused_call`, `arango_cypher/tenant_plan_functions.py`) with `DOCUMENT_CALL`, `COLLECTION_COUNT_CALL`, `COLLECTION_LIST_CALL`, `PREGEL_RESULT_CALL`, `DYNAMIC_FUNCTION_CALL` or `USER_FUNCTION_CALL`. `CALL()` / `APPLY()` are refused whatever they name, since the name may be a bind parameter. A count of a tenant's documents is written as the rows of a `FOR` loop (`LENGTH(FOR d IN c RETURN d)`, or the translator's `count()`), which Layer 4 scopes. `FULLTEXT()`, `NEAR()`, `WITHIN()` and `WITHIN_RECTANGLE()` need no entry: the optimizer turns them into an index scan of the collection, which the walk checks (and which Layer 4, finding no `FOR` to scope, refuses to rewrite). The translator emits `DOCUMENT()` for `startNode()` / `endNode()`, multi-statement plan steps (already refused for tenant-bound sessions) and `arango.document()`; those do not run in a tenant-bound session. An authorised admin bypass (§10) skips the check, as it skips the walk.
 
 ### 8.3 What makes this the boundary
+
+It is the boundary for the queries of a tenant-bound session; who may bind a session to which tenant is outside it (§1.3).
 
 - **Total.** Every execute goes through it — Cypher-driven, NL→AQL direct, and hand-submitted AQL. No code path executes a query without first running this function.
 - **Independent.** It reads the plan that ArangoDB itself produced; upstream bugs that produce "looks-safe but actually isn't" AQL are still caught here because the plan exposes what will really be scanned.
