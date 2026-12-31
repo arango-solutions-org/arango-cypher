@@ -565,7 +565,12 @@ background **recheck**: on the first serve after a restart, then at most every
 300; 0 turns it off). A recheck is `get_mapping(revalidate=True)`: it compares
 the live fingerprints with the cached schema's even inside the cache TTL. It
 re-analyzes only when the shape changed, refreshes statistics when only counts
-changed, and does nothing otherwise. A forced refresh counts as a fresh check.
+changed, and does nothing otherwise. One more case re-analyzes with unchanged
+fingerprints: a mapping built by the schema analyzer records the analyzer's
+version (`metadata.analyzerVersion`). When the installed analyzer differs, as
+after an upgrade, the mapping is rebuilt, because a new analyzer can read the
+same database differently. A mapping cached before versions were recorded is
+rebuilt once. Until the recheck finishes, the cached mapping is served. A forced refresh counts as a fresh check.
 The response carries `rechecking` and `schema_hash`. The Workbench keeps
 polling while `rechecking` and swaps in the new schema when the hash changes.
 

@@ -17,6 +17,8 @@ import os
 import re
 import time
 from dataclasses import dataclass
+from functools import cache
+from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Any, Literal
 
 import jwt
@@ -212,16 +214,57 @@ def _attach_warning(
     )
 
 
-def _bundle_needs_reacquire(bundle: MappingBundle) -> bool:
-    """True when a cached heuristic-fallback bundle should be rebuilt.
+@cache
+def installed_analyzer_version() -> str | None:
+    """The installed schema analyzer's version, which decides how a database's
+    schema is read. ``None`` when it is not installed."""
+    try:
+        return version("arangodb-schema-analyzer")
+    except PackageNotFoundError:
+        return None
 
-    Returns True iff (a) the bundle carries an ``ANALYZER_NOT_INSTALLED``
-    warning from an earlier heuristic fallback, AND (b) ``schema_analyzer``
-    is now importable in this process. The second check makes the retry
-    loop self-healing: when an operator installs the analyzer and the
-    next request lands on this worker, the cached degraded bundle is
-    treated as a miss and the analyzer path runs.
+
+#: Metadata key recording the analyzer version that built a bundle.
+ANALYZER_VERSION_KEY = "analyzerVersion"
+
+
+def _built_by_another_analyzer(bundle: MappingBundle) -> bool:
+    """True when an analyzer-built bundle came from a different analyzer
+    version than the one installed now.
+
+    A new analyzer can read the same database differently (0.26 treats an
+    entity tied to a tenant only through relationships as tenant data, and
+    finds labels in a list-valued type field), but the schema fingerprints do
+    not change, so without this a cached mapping from the old analyzer is
+    served indefinitely. A bundle cached before versions were recorded counts
+    as different, so it is rebuilt once. Nothing is rebuilt when the
+    installed version cannot be read.
     """
+    if bundle.source is None or bundle.source.kind != "schema_analyzer_export":
+        return False
+    installed = installed_analyzer_version()
+    if installed is None:
+        return False
+    return (bundle.metadata or {}).get(ANALYZER_VERSION_KEY) != installed
+
+
+def _bundle_needs_reacquire(bundle: MappingBundle) -> bool:
+    """True when a cached bundle should be rebuilt although the schema's
+    fingerprints have not changed.
+
+    Two cases:
+
+    * The bundle was built by a different analyzer version than the one
+      installed (:func:`_built_by_another_analyzer`).
+    * The bundle carries an ``ANALYZER_NOT_INSTALLED`` warning from an
+      earlier heuristic fallback, and ``schema_analyzer`` is now importable
+      in this process. This makes the retry loop self-healing: when an
+      operator installs the analyzer and the next request lands on this
+      worker, the cached degraded bundle is treated as a miss and the
+      analyzer path runs.
+    """
+    if _built_by_another_analyzer(bundle):
+        return True
     warnings = (bundle.metadata or {}).get("warnings") or []
     if not any(isinstance(w, dict) and w.get("code") == "ANALYZER_NOT_INSTALLED" for w in warnings):
         return False
@@ -1968,6 +2011,9 @@ def acquire_mapping_bundle(
         metadata = {**metadata, "graphMembership": graph_membership}
     if metadata.get("warnings"):
         metadata = {**metadata, "warnings": normalize_warnings(metadata["warnings"])}
+    analyzer_version = installed_analyzer_version()
+    if analyzer_version is not None:
+        metadata = {**metadata, ANALYZER_VERSION_KEY: analyzer_version}
 
     bundle = MappingBundle(
         conceptual_schema=export.get("conceptualSchema", {}),
@@ -2506,15 +2552,18 @@ def get_mapping(
             bundle, cached_shape, cached_full = cached
             if cached_shape == shape_fp:
                 if _bundle_needs_reacquire(bundle):
-                    # The cached bundle was built by the heuristic fallback
-                    # because the analyzer was unavailable. Now that the
-                    # analyzer is importable again, the cached entry is
-                    # degraded — drop it and rebuild so the next operator
-                    # does not inherit a known-bad mapping.
+                    # The cached bundle was built by another analyzer version,
+                    # or by the heuristic fallback while the analyzer was
+                    # unavailable. Either way the installed analyzer would read
+                    # the schema differently — drop it and rebuild so the next
+                    # operator does not inherit an outdated mapping.
                     logger.info(
-                        "Cached mapping for %s carries ANALYZER_NOT_INSTALLED "
-                        "and analyzer is now available; rebuilding",
+                        "Cached mapping for %s was built by analyzer %s, or by the "
+                        "heuristic fallback while the analyzer was missing; the "
+                        "installed analyzer is %s; rebuilding",
                         key,
+                        (bundle.metadata or {}).get(ANALYZER_VERSION_KEY),
+                        installed_analyzer_version(),
                     )
                     _mapping_cache.pop(key, None)
                 elif cached_full == full_fp:
