@@ -14,6 +14,12 @@ ArangoDB adds is refused until it is reviewed. That covers the writes
 key with no scan in the plan, the path searches (``ShortestPathNode``,
 ``EnumeratePathsNode``), views (``EnumerateViewNode``) and vector search,
 none of which Layer 5 checks against the tenant.
+
+The service's own collections (:func:`arango_cypher.service_collections.service_collections`:
+the schema caches and the mined examples) are refused too
+(:func:`find_service_collection`). They hold no tenant field, so the walk
+would let them through as non-tenant data, but they are built from every
+tenant's documents and queries.
 """
 
 from __future__ import annotations
@@ -120,4 +126,66 @@ def find_unchecked_node(nodes: list[Any]) -> UncheckedNode | None:
             continue
         if node_type not in CHECKED_NODE_TYPES and node_type not in PASS_THROUGH_NODE_TYPES:
             return UncheckedNode(node_type=node_type)
+    return None
+
+
+@dataclass(frozen=True)
+class ServiceCollectionAccess:
+    """A plan that uses one of the service's own collections."""
+
+    collection: str
+    code: str = "SERVICE_COLLECTION_ACCESS"
+
+    @property
+    def message(self) -> str:
+        return (
+            f"plan uses {self.collection!r}, a collection this service keeps for itself "
+            "(schema cache or mined examples); it is refused in a schema with tenant data"
+        )
+
+
+def _node_collections(nodes: list[Any]) -> list[str]:
+    """The collections *nodes* name (subquery bodies included): each node's
+    ``collection``, a ``JoinNode``'s ``indexInfos`` and a traversal's edge
+    and vertex collections."""
+    names: list[str] = []
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        coll = node.get("collection")
+        if isinstance(coll, str):
+            names.append(coll)
+        for info in node.get("indexInfos") or []:
+            if isinstance(info, dict) and isinstance(info.get("collection"), str):
+                names.append(info["collection"])
+        for key in ("edgeCollections", "vertexCollections"):
+            listed = node.get(key)
+            if isinstance(listed, list):
+                names.extend(c for c in listed if isinstance(c, str))
+        sub = node.get("subquery")
+        sub_nodes = sub.get("nodes") if isinstance(sub, dict) else None
+        if isinstance(sub_nodes, list):
+            names.extend(_node_collections(sub_nodes))
+    return names
+
+
+def find_service_collection(plan: dict[str, Any], nodes: list[Any]) -> ServiceCollectionAccess | None:
+    """The first of the service's own collections the plan uses, or ``None``.
+
+    Reads the plan's ``collections`` list (every collection the query uses,
+    as ArangoDB's EXPLAIN reports it) and the collections the nodes name.
+    """
+    # Imported here: service_collections reaches the query-mining store, which
+    # imports the translator.
+    from .service_collections import service_collections
+
+    names: list[str] = []
+    listed = plan.get("collections")
+    if isinstance(listed, list):
+        names.extend(c["name"] for c in listed if isinstance(c, dict) and isinstance(c.get("name"), str))
+    names.extend(_node_collections(nodes))
+    reserved = service_collections()
+    for name in names:
+        if name in reserved:
+            return ServiceCollectionAccess(collection=name)
     return None
