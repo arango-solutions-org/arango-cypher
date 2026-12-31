@@ -2009,6 +2009,11 @@ corpora). The plan, research and baseline are in
     (`tests/ldbc/datasets.py`).
   - Performance runs use SF0.1 and SF1 or larger, on a dedicated cloud VM
     running ArangoDB 3.12. CI's correctness tiers stay on 3.11.
+  - **Deferred (maintainer decision, 2026-12-28):** SF1 data and the timed
+    SF0.1 and SF1 runs wait until a benchmark VM is provisioned. No VM exists
+    yet, and this machine's shared 8 GB Docker VM is too small for SF1. Until
+    then, the requirement is met for SF0.003 (CI) and SF0.1 (generated and
+    digest-checked) only.
   - LDBC publishes no SF0.1 data set for the BI layout this harness loads (BI
     starts at SF1), so SF0.1 is generated with LDBC's data generator pinned to
     the commit of the samples, and verified by content digest like the
@@ -2140,7 +2145,7 @@ React + TypeScript + Vite + CodeMirror 6 + Cytoscape.js + Tailwind (UI).
 | FastAPI service (connection/translate/NL/schema/mapping/corrections/tools) | **Done** |
 | Cypher Workbench UI (chat-first redesign, schema graph, results, history, learning) | **Done** (debug/demo scope) |
 | Neo4j cross-validation (Movies 20/20, Northwind 14/14) | **Done** (34/34 re-verified 2026-08-06) |
-| LDBC SNB benchmark (§12.1) | **Correctness done, performance in progress.** Phase 0 (WP-31 to WP-34) and Phase 1 (WP-35 to WP-42) are complete, and milestones M2 and M3 were achieved on 2026-10-29: every operation in subset matches the Neo4j oracle on PG and LPG, with no `translates_wrong` cell. The live mapping diff (LDBC-2) and the benchmark runner (LDBC-6, WP-43; timed runs on the benchmark VM only, decision 11) are done, and SF0.1 is generated with LDBC Datagen and checked by content digest (#81). Open: SF1 data and the SF0.1 and SF1 performance runs on the dedicated VM (LDBC-8), the optimisation loop (WP-44), then the hybrid layout. Current figures are in `tests/ldbc/execution_ledger.tsv` and `translation_ledger.tsv`; they are intentionally not inlined here |
+| LDBC SNB benchmark (§12.1) | **Correctness done, performance in progress.** Phase 0 (WP-31 to WP-34) and Phase 1 (WP-35 to WP-42) are complete, and milestones M2 and M3 were achieved on 2026-10-29: every operation in subset matches the Neo4j oracle on PG and LPG, with no `translates_wrong` cell. The live mapping diff (LDBC-2) and the benchmark runner (LDBC-6, WP-43; timed runs on the benchmark VM only, decision 11) are done, and SF0.1 is generated with LDBC Datagen and checked by content digest (#81). Deferred until a benchmark VM exists (decision of 2026-12-28): SF1 data and the SF0.1 and SF1 performance runs on it (LDBC-8). Open: the optimisation loop (WP-44), then the hybrid layout. Current figures are in `tests/ldbc/execution_ledger.tsv` and `translation_ledger.tsv`; they are intentionally not inlined here |
 | Multi-tenant Layers 1–6, plan-shape cache (MT-6), admin bypass + audit (MT-7) | **Done**; MT-8 security review ongoing |
 | Multi-tenant Layer 0 (storage) | **Partial** |
 | openCypher TCK | Live-execution outcome per scenario in [`tests/tck/execution_ledger.tsv`](../tests/tck/execution_ledger.tsv) (the headline figure), dry-run translatability in [`tests/tck/conformance_ledger.tsv`](../tests/tck/conformance_ledger.tsv); what is left in [`cypher_tck_conformance_plan.md`](./cypher_tck_conformance_plan.md) (figures intentionally not inlined — they drift) |
