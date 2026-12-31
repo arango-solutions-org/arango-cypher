@@ -6,6 +6,7 @@ Status: **Draft — Phase 1 (MT-0 / MT-1 / MT-5) shipped in Wave 7; Phase 2 (MT-
 ### Changelog
 | Date | Changes |
 |------|---------|
+| 2026-12-31 | **A shared collection is guarded as its most guarded entity.** In an LPG mapping a collection several entities share maps to its `TENANT_SCOPED` entity, else its `TENANT_ROOT`, for both Layer 4 and Layer 5 (§8.5), whatever order the mapping lists them in. |
 | 2026-12-26 | **Layer 5 refuses plan nodes it does not check.** In a schema with tenant data, a plan node that is neither checked nor a pass-through is refused (`UNCHECKED_PLAN_NODE`, `tenant_plan_nodes.py`): writes, path searches, views, vector search and unknown node types. Writes do not run in such a session until a write policy is designed (§13 item 4). A 3.12 `JoinNode` is checked, and rewritten by Layer 4, through its index lookups. |
 | 2026-12-26 | **Only a FILTER directly after a scan scopes it.** Layer 4 and Layer 5 read a tenant test as scoping a node only from the filter fused into it and the FILTERs directly after it (`guarding_filter_exprs`); one the query only computes, or a FILTER behind a `SORT`, `LIMIT`, `COLLECT`, subquery or another loop, does not count. |
 | 2026-12-26 | **Docs consistency pass.** Layer 4 row in the layer table now reads Done (it already did in §11). §7.4 and §8.5 give the shipped functions; §8.7 lists the refusal codes; §12.2 names the live suites that exist; §12.4 marks the benchmark script as planned. `safe_execute` is cited from the arango-query-core package. |
@@ -572,6 +573,8 @@ Module `arango_cypher/tenant_plan_validator.py`:
 
 Integration point: every execute goes through `safe_execute` (arango-query-core) via the service adapter in `arango_cypher/service/safe_exec.py`, which runs the validator first.
 
+Both layers know a collection's tenant role only through `collection_to_entity`, built by the adapter (`_collection_to_entity_map`). When several entities share a collection (an LPG mapping), it maps to the entity whose rows need the most guarding: a `TENANT_SCOPED` one, else the `TENANT_ROOT`, else the first listed. The mapping's entity order never decides whether a scan of the collection needs the tenant predicate. A global entity stored in a collection with tenant rows is therefore guarded like them.
+
 ### 8.6 Tests
 
 The key test suite — more important than any other part of this PRD — lives at `tests/test_tenant_plan_validator.py` and must cover at least:
@@ -696,6 +699,7 @@ Live suites against a real ArangoDB, each gated on `RUN_INTEGRATION=1` like the 
 - `test_tenant_filter_scope_live.py` — only a FILTER directly after a scan scopes it.
 - `test_tenant_plan_nodes_live.py` — writes, path searches and views refused; 3.12 `JoinNode` lookups checked (needs the 3.12 server, `ARANGO_VECTOR_URL`).
 - `test_tenant_plan_cache_live.py` — plan-shape certification per bind values.
+- `test_tenant_shared_collection_live.py` — a shared LPG collection is guarded in every order of the mapping's entities.
 
 Planned, not yet written: a two-tenant disjoint-SmartGraph fixture that runs the full NL corpus as tenant A and asserts no row belongs to tenant B, the same over `/execute-aql`, and an admin `cross_tenant` (body field, §10) run that returns both tenants' rows.
 
