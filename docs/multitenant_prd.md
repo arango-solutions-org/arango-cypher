@@ -1,12 +1,13 @@
 # Disjoint SmartGraph Multi-Tenancy — PRD + Implementation Plan
 Date: 2026-04-21  
-Last updated: 2026-12-26  
+Last updated: 2026-12-31  
 Status: **Draft — Phase 1 (MT-0 / MT-1 / MT-5) shipped in Wave 7; Phase 2 (MT-2 / MT-3a / MT-4) shipped in Wave 8 (2026-05-27, PR #30); MT-3b (Layer 3 service-route wiring) + MT-6 (Layer 5 plan-shape LRU) + MT-7 (admin cross-tenant bypass + audit stream) shipped 2026-07-05.** All of Phase 3 is complete; only MT-8 (ongoing security review / red-team corpus) remains. Standalone document; to be merged into `python_prd.md` — see §Merge notes.
 
 ### Changelog
 | Date | Changes |
 |------|---------|
 | 2026-12-31 | **A shared collection is guarded as its most guarded entity.** In an LPG mapping a collection several entities share maps to its `TENANT_SCOPED` entity, else its `TENANT_ROOT`, for both Layer 4 and Layer 5 (§8.5), whatever order the mapping lists them in. |
+| 2026-12-31 | **Counts in a tenant-bound session (§9.4).** `POST /explain` explains the Layer 4 rewrite, certified by Layer 5, without the plan's size estimates; `POST /aql-profile` returns no scan counts; `GET /schema/introspect` serves no document or edge counts; `GET /schema/statistics` refuses with 403 `UNSCOPED_STATISTICS`. |
 | 2026-12-26 | **Layer 5 refuses plan nodes it does not check.** In a schema with tenant data, a plan node that is neither checked nor a pass-through is refused (`UNCHECKED_PLAN_NODE`, `tenant_plan_nodes.py`): writes, path searches, views, vector search and unknown node types. Writes do not run in such a session until a write policy is designed (§13 item 4). A 3.12 `JoinNode` is checked, and rewritten by Layer 4, through its index lookups. |
 | 2026-12-26 | **Only a FILTER directly after a scan scopes it.** Layer 4 and Layer 5 read a tenant test as scoping a node only from the filter fused into it and the FILTERs directly after it (`guarding_filter_exprs`); one the query only computes, or a FILTER behind a `SORT`, `LIMIT`, `COLLECT`, subquery or another loop, does not count. |
 | 2026-12-26 | **Docs consistency pass.** Layer 4 row in the layer table now reads Done (it already did in §11). §7.4 and §8.5 give the shipped functions; §8.7 lists the refusal codes; §12.2 names the live suites that exist; §12.4 marks the benchmark script as planned. `safe_execute` is cited from the arango-query-core package. |
@@ -642,6 +643,10 @@ The response includes the final bind vars (already done for `/execute` and `/tra
 
 Layer 5 needs a mapping to check a plan against. A tenant-bound session that executes without one is refused with 403 `NO_MAPPING_FOR_VALIDATION` (`safe_execute_aql` in `arango_cypher/service/safe_exec.py`); an unbound session executes directly, and a warning records it. `GET /schema/properties` reads a collection with no mapping, so it refuses a tenant-bound session with the same code.
 
+### 9.4 Counts
+
+Collection sizes, index selectivity, scan counts and the schema statistics count every tenant's documents, so a tenant-bound session (an admin's included) is not given them. `POST /explain` explains what an execute would run: Layer 4 rewrites the AQL, and `safe_explain_aql` (`arango_cypher/service/safe_exec.py`) injects the session binds and has Layer 5 certify the plan, refusing what an execute would refuse. The plan is returned without `estimatedCost`, `estimatedNrItems` and `selectivityEstimate` (`withhold_plan_estimates`). `POST /aql-profile` returns its run's statistics without `scanned_full`, `scanned_index`, `filtered` and `full_count` (`withhold_scan_counts`): the tenant FILTER runs after a full scan or a lookup on another index, so these count the documents of other tenants it read and dropped. `GET /schema/introspect` serves the schema without `estimatedCount`, `edgeCount` and relationship `statistics`, so the Workbench sends no statistics back in its mapping and the translator falls back to its defaults for traversal direction and pattern order. `GET /schema/statistics` refuses with 403 `UNSCOPED_STATISTICS`. An unbound session is unaffected. Tests: `tests/test_service_tenant_counts.py`, `tests/integration/test_tenant_counts_live.py`.
+
 ---
 
 ## 10) Admin / cross-tenant bypass
@@ -700,6 +705,7 @@ Live suites against a real ArangoDB, each gated on `RUN_INTEGRATION=1` like the 
 - `test_tenant_plan_nodes_live.py` — writes, path searches and views refused; 3.12 `JoinNode` lookups checked (needs the 3.12 server, `ARANGO_VECTOR_URL`).
 - `test_tenant_plan_cache_live.py` — plan-shape certification per bind values.
 - `test_tenant_shared_collection_live.py` — a shared LPG collection is guarded in every order of the mapping's entities.
+- `test_tenant_counts_live.py` — `POST /explain` and `POST /aql-profile` for a tenant-bound session: no size estimates or scan counts.
 
 Planned, not yet written: a two-tenant disjoint-SmartGraph fixture that runs the full NL corpus as tenant A and asserts no row belongs to tenant B, the same over `/execute-aql`, and an admin `cross_tenant` (body field, §10) run that returns both tenants' rows.
 

@@ -1846,7 +1846,14 @@ node types it does not know) is refused in a schema with tenant data
 write policy is designed. A collection several entities share (an LPG mapping)
 is guarded as its most guarded entity: tenant-scoped if any entity in it is,
 else the tenant root if it holds one, whatever order the mapping lists them in
-(`safe_exec._collection_to_entity_map`). An admin session, the only kind
+(`safe_exec._collection_to_entity_map`).
+A tenant-bound session is given no figure that
+counts every tenant's documents: `POST /explain` shows it the plan of the query
+it would run (Layer 4's rewrite, certified by Layer 5) without the plan's size
+estimates, `POST /aql-profile` returns its run's statistics without the scan
+counts, `GET /schema/introspect` serves it the schema without document or edge
+counts, and `GET /schema/statistics` refuses it with 403
+`UNSCOPED_STATISTICS`. An admin session, the only kind
 that may run `cross_tenant` queries (MT-7), is granted at `/connect` to a user
 the server lists in `ARANGO_CYPHER_ADMIN_USERS` (empty by default); `isAdmin`
 in the request alone is refused with 403 `admin_not_allowed`.

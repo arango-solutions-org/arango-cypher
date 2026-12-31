@@ -217,6 +217,89 @@ def safe_execute_aql(
     )
 
 
+class _PlanOnlyAql:
+    """An AQL API whose ``execute`` plans the query instead of running it."""
+
+    def __init__(self, aql: Any) -> None:
+        self._aql = aql
+
+    def execute(self, query: str, bind_vars: dict[str, Any] | None = None, **_kwargs: Any) -> Any:
+        return self._aql.explain(query, bind_vars=bind_vars)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._aql, name)
+
+
+class _PlanOnlyDatabase:
+    """A database handle that plans AQL where it would execute it.
+
+    :func:`safe_explain_aql` hands this to :func:`safe_execute_aql`, so an
+    EXPLAIN goes through the same tenant bind-var injection and Layer 5
+    certification as an execute, and only the last step differs.
+    """
+
+    def __init__(self, db: Any) -> None:
+        self._db = db
+        self.aql = _PlanOnlyAql(db.aql)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._db, name)
+
+
+#: Plan fields ArangoDB derives from collection and index sizes. Across
+#: tenants, these figures give away how much data the other tenants hold.
+PLAN_ESTIMATE_FIELDS = frozenset({"estimatedCost", "estimatedNrItems", "selectivityEstimate"})
+
+#: Execution statistics that count the documents a query read, not the rows it
+#: returned. A tenant FILTER runs after a full scan or a lookup on another
+#: index, so these count the other tenants' documents too. python-arango names
+#: them in snake case; the HTTP API in camel case.
+SCAN_COUNT_FIELDS = frozenset(
+    {"scanned_full", "scanned_index", "filtered", "full_count", "scannedFull", "scannedIndex", "fullCount"}
+)
+
+
+def _without_fields(value: Any, fields: frozenset[str]) -> Any:
+    if isinstance(value, dict):
+        return {k: _without_fields(v, fields) for k, v in value.items() if k not in fields}
+    if isinstance(value, list):
+        return [_without_fields(v, fields) for v in value]
+    return value
+
+
+def withhold_plan_estimates(plan: Any) -> Any:
+    """Return *plan* without the fields in :data:`PLAN_ESTIMATE_FIELDS`, at any depth."""
+    return _without_fields(plan, PLAN_ESTIMATE_FIELDS)
+
+
+def withhold_scan_counts(statistics: Any) -> Any:
+    """Return execution *statistics* without the fields in :data:`SCAN_COUNT_FIELDS`."""
+    return _without_fields(statistics, SCAN_COUNT_FIELDS)
+
+
+def safe_explain_aql(
+    *,
+    db: Any,
+    aql: str,
+    bind_vars: dict[str, Any] | None,
+    session: _Session,
+    mapping_dict: dict[str, Any] | None,
+) -> tuple[Any, dict[str, Any]]:
+    """EXPLAIN *aql* as :func:`safe_execute_aql` would execute it.
+
+    Returns ``(plan, bind_vars)``. The session's tenant binds are injected
+    and Layer 5 certifies the plan first, so a query an execute would refuse
+    is refused here too, with the same :class:`TenantScopeViolation`.
+    """
+    return safe_execute_aql(
+        db=_PlanOnlyDatabase(db),
+        aql=aql,
+        bind_vars=bind_vars,
+        session=session,
+        mapping_dict=mapping_dict,
+    )
+
+
 def apply_layer4_rewrite(
     *,
     db: Any,
@@ -350,4 +433,7 @@ __all__ = [
     "apply_layer3_rewrite",
     "apply_layer4_rewrite",
     "safe_execute_aql",
+    "safe_explain_aql",
+    "withhold_plan_estimates",
+    "withhold_scan_counts",
 ]

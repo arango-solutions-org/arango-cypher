@@ -630,10 +630,11 @@ Service endpoints used by the connection model:
 | POST | `/translate` | Cypher -> AQL (no session required) |
 | POST | `/execute` | Translate + execute (session required) |
 | POST | `/validate` | Syntax / translation validation |
-| POST | `/explain` | AQL EXPLAIN (session required) |
-| POST | `/aql-profile` | Execute with profiling (session required) |
+| POST | `/explain` | AQL EXPLAIN (session required; a tenant-bound session gets the Layer 4/5 plan without size estimates) |
+| POST | `/aql-profile` | Execute with profiling (session required; no scan counts in a tenant-bound session) |
 | GET | `/cypher-profile` | JSON manifest for agent/NL gateways |
-| GET | `/schema/introspect` | Discover collections, edges, properties from connected DB (session required) |
+| GET | `/schema/introspect` | Discover collections, edges, properties from connected DB (session required; no counts in a tenant-bound session) |
+| GET | `/schema/statistics` | Collection counts, fan-out and selectivity (session required; refused in a tenant-bound session) |
 | GET | `/schema/properties` | Infer properties for a specific collection (session required; `sample` 1–1000; refused in a tenant-bound session) |
 
 #### 4.4.6 Results display
