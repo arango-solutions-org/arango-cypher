@@ -594,6 +594,21 @@ class TestIndexNode:
             bind_vars={"tenantId": "tenant-A-uuid", "tenantKey": "tenant-A-uuid"},
         )
 
+    def test_tenant_key_lookup_on_a_tenant_scoped_collection_is_refused_as_explained(self) -> None:
+        """ArangoDB resolves ``@tenantKey`` to its value in the plan it returns,
+        and Layer 5 replaces only ``@tenantId`` with a sentinel. A lookup by
+        the tenant's key on a tenant-scoped collection therefore carries no
+        tenant predicate Layer 5 can see, and is refused. The live
+        counterpart is in ``tests/integration/test_tenant_shared_collection_live.py``."""
+        node = self._index_node(
+            collection="Employee",
+            condition=self._dnf([self._eq("_key", {"type": "value", "value": "tenant-A-uuid"})]),
+        )
+        plan = _wrap_plan([_singleton_node(), node, _return_node(nid=3)])
+        with pytest.raises(TenantScopeViolation) as exc_info:
+            _call_validate(plan=plan, bind_vars={"tenantId": "tenant-A-uuid", "tenantKey": "tenant-A-uuid"})
+        assert exc_info.value.code == "INDEX_MISSING_TENANT_PREDICATE"
+
     @staticmethod
     def _eq(attr: str, rhs: dict[str, Any]) -> dict[str, Any]:
         return {
