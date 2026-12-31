@@ -388,8 +388,9 @@ UI.
   An issue's example carries the Cypher, the generated AQL and the collection
   bind values, never other bind values, and nothing passes through the issue
   text unsanitized. Requests only enqueue. A background thread files and
-  updates the issues, at most 20 new issues an hour, and keeps the counts
-  across GitHub failures and restarts. A reported error's response carries
+  updates the issues, at most 20 new issues an hour, writes count updates
+  every `ARANGO_CYPHER_ISSUE_FLUSH_S` seconds (default 60), and keeps the
+  counts across GitHub failures and restarts. A reported error's response carries
   `report: {reference, seen, issue, status}` next to `detail`. The Workbench
   adds "This was reported automatically to the Arango Cypher team (reference …,
   seen N times so far)". `GET /connect/platform/diagnostics` shows the
@@ -1841,10 +1842,11 @@ security review, ongoing) live in
   four separate outcomes: parses, translates, executes, and satisfies the TCK's
   declared result/error assertion. Core excludes only temporal and generic
   `CALL` categories. **Current figures are deliberately not reproduced here** —
-  they are regenerated into
-  [`tests/tck/COVERAGE_REPORT.md`](../tests/tck/COVERAGE_REPORT.md), which is the
-  authoritative measurement. Figures quoted in prose have drifted twice; cite the
-  report instead. The assertion outcome is not a direct Neo4j-equivalence claim;
+  they are recorded per scenario in
+  [`tests/tck/execution_ledger.tsv`](../tests/tck/execution_ledger.tsv), the
+  authoritative measurement, and summarized in the generated
+  [`tests/tck/COVERAGE_REPORT.md`](../tests/tck/COVERAGE_REPORT.md). Figures
+  quoted in prose have drifted twice; cite the ledger or the report instead. The assertion outcome is not a direct Neo4j-equivalence claim;
   use cross-validation for that evidence.
 - **Conformance ratchet** — every scenario's outcome is recorded per scenario in
   [`tests/tck/conformance_ledger.tsv`](../tests/tck/conformance_ledger.tsv).

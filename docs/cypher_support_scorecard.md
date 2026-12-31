@@ -101,7 +101,8 @@ Only one category changed between 2026-08-06 and 2026-09-09: `clauses/delete`,
 - **The TCK assertion is a proxy, not equivalence.** Matching the TCK's declared result is
   weaker than agreeing with a reference engine. Only the 34 cross-validation queries
   provide the latter.
-- **Figures copied into prose drift.** The generated report is authoritative; this
+- **Figures copied into prose drift.** `tests/tck/execution_ledger.tsv` is
+  authoritative, and the generated `tests/tck/COVERAGE_REPORT.md` summarizes it; this
   document included. Regenerate rather than trust the numbers above.
 
 ## Reproduce
