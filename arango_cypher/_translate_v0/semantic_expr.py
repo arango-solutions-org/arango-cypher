@@ -66,6 +66,7 @@ from .semantic_types import (
     element_type,
     list_literal,
     list_of,
+    merge_types,
 )
 
 Scope = dict[str, SType]
@@ -154,6 +155,15 @@ class ExpressionChecker:
         # element type of a list literal: an error found there is one Neo4j
         # raises when it reaches that element at run time.
         self._per_element = 0
+        #: The type of each variable use, node pattern and relationship
+        #: detail, as the scope shows it where it occurs (``record``).
+        self.types: dict[ParserRuleContext, SType] = {}
+
+    def record(self, ctx: ParserRuleContext, t: SType) -> None:
+        """Note that *ctx* has type *t*; a context checked more than once
+        (a list comprehension per element type) keeps what every pass agrees on."""
+        seen = self.types.get(ctx)
+        self.types[ctx] = t if seen is None else merge_types(seen, t)
 
     # -- entry points -------------------------------------------------------
 
@@ -377,7 +387,9 @@ class ExpressionChecker:
 
     def _atom(self, ctx: CypherParser.OC_AtomContext, scope: Scope) -> SType:
         if ctx.oC_Variable() is not None:
-            return scope.get(variable_name(ctx.oC_Variable()), T_ANY)
+            t = scope.get(variable_name(ctx.oC_Variable()), T_ANY)
+            self.record(ctx, t)
+            return t
         if ctx.oC_Literal() is not None:
             return self.visit(ctx.oC_Literal(), scope)
         if ctx.oC_FilterExpression() is not None:  # all / any / none / single

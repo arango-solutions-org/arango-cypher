@@ -53,6 +53,14 @@ _object_rows: ContextVar[bool] = ContextVar("_object_rows", default=False)
 #: (``"computed"`` / ``"duration"``; ``temporal.bind_with``).
 _temporal_vars: ContextVar[Mapping[str, str]] = ContextVar("_temporal_vars", default=MappingProxyType({}))
 
+#: Property keys the query names that the mapping stores under another
+#: field: field -> property name (``property_fields``). A column inferred from
+#: a property keeps the property's name.
+_property_names: ContextVar[dict[str, str]] = ContextVar(
+    "_property_names",
+    default={},  # noqa: B039  # always .set() before .get() in translate_v0
+)
+
 # Ordered list of the *user-named* variables currently in scope, used to expand
 # ``RETURN *`` / ``WITH *`` (auto-generated traversal / anonymous-node variables
 # must not appear in a ``*`` projection). Pattern compilation sets it from the

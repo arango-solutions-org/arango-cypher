@@ -42,6 +42,7 @@ from antlr4 import ParserRuleContext
 
 from .._antlr.CypherParser import CypherParser
 from ..parser import deep_recursion
+from .naming import _strip_label_backticks
 from .semantic_aggregation import check_aggregation, contains_aggregate
 from .semantic_errors import semantic_error
 from .semantic_expr import ExpressionChecker, Scope, bare_variable, sole_operand, variable_name
@@ -79,20 +80,29 @@ _CLAUSES = (_P.OC_ReadingClauseContext, _P.OC_UpdatingClauseContext, _P.OC_WithC
 _IMPORT_TYPES = {"node": T_NODE, "relationship": T_REL, "path": T_PATH}
 
 
-def check_semantics(tree: CypherParser.OC_CypherContext, *, imports: dict[str, str] | None = None) -> None:
+def check_semantics(
+    tree: CypherParser.OC_CypherContext, *, imports: dict[str, str] | None = None
+) -> dict[ParserRuleContext, SType]:
     """Raise :class:`CypherSemanticError` if Neo4j would reject *tree* as invalid.
 
     *imports* (name -> kind) are the variables a plan step reads from the
     previous step's rows; its leading ``WITH`` projects them.
+
+    Returns the static type of each variable use (its ``oC_Atom``), of each
+    node pattern and relationship detail, and of the variable a ``SET n = …``
+    or ``SET n += …`` writes: what ``property_fields`` needs to find the
+    labels whose mapping names a property.
     """
     regular = tree.oC_Statement().oC_Query().oC_RegularQuery()
     if regular is None:  # a standalone CALL: nothing to scope
-        return
+        return {}
     scope: Scope | None = None
     if imports is not None:
         scope = {name: _IMPORT_TYPES.get(kind, T_ANY) for name, kind in imports.items()}
+    checker = _QueryChecker()
     with deep_recursion():
-        _QueryChecker().regular_query(regular, imports=scope)
+        checker.regular_query(regular, imports=scope)
+    return checker.expr.types
 
 
 class _Columns:
@@ -181,6 +191,7 @@ class _QueryChecker:
             self.bind_part(inner.oC_PatternPart(), scope, mode="merge")
             for action in inner.oC_MergeAction():
                 self.expr.visit(action.oC_Set(), scope)
+                self.record_set_targets(action.oC_Set(), scope)
         elif isinstance(inner, _P.OC_ForeachContext):
             self.foreach(inner, scope)
         elif isinstance(inner, _P.OC_DeleteContext):
@@ -192,6 +203,15 @@ class _QueryChecker:
                     )
         else:  # SET, REMOVE: expressions only
             self.expr.visit(inner, scope)
+            if isinstance(inner, _P.OC_SetContext):
+                self.record_set_targets(inner, scope)
+
+    def record_set_targets(self, ctx: CypherParser.OC_SetContext, scope: Scope) -> None:
+        """The type of the variable each ``SET n = …`` / ``SET n += …`` writes."""
+        for item in ctx.oC_SetItem():
+            var = item.oC_Variable()
+            if var is not None and item.oC_Expression() is not None:
+                self.expr.record(var, scope.get(variable_name(var), T_ANY))
 
     def unwind(self, ctx: CypherParser.OC_UnwindContext, scope: Scope) -> None:
         source = self.expr.visit(ctx.oC_Expression(), scope)
@@ -370,13 +390,16 @@ class _QueryChecker:
         properties = node.oC_Properties()
         if properties is not None:
             self.expr.visit(properties, scope)
+        labels = _pattern_labels(node.oC_NodeLabels())
         if node.oC_Variable() is None:
+            self.expr.record(node, SType(NODE, labels=labels))
             return
         name = variable_name(node.oC_Variable())
         bound = scope.get(name)
         if bound is None:
             self._undeclared(name, scope, mode=mode)
-            scope[name] = T_NODE
+            scope[name] = SType(NODE, labels=labels)
+            self.expr.record(node, scope[name])
             return
         if mode in ("create", "merge") and (
             alone or node.oC_NodeLabels() is not None or properties is not None
@@ -388,6 +411,11 @@ class _QueryChecker:
             )
         if bound.known and bound.kind != NODE:
             raise _type_conflict(name, bound, "Node")
+        if bound.kind == NODE and labels is not None:
+            # ``MATCH (n) … MATCH (n:Item)``: the node has every label its
+            # patterns give it.
+            scope[name] = SType(NODE, labels=(bound.labels or frozenset()) | labels)
+        self.expr.record(node, scope[name])
 
     def bind_relationship(
         self, rel: CypherParser.OC_RelationshipPatternContext, scope: Scope, *, mode: str
@@ -397,15 +425,25 @@ class _QueryChecker:
             return
         if detail.oC_Properties() is not None:
             self.expr.visit(detail.oC_Properties(), scope)
+        types_ctx = detail.oC_RelationshipTypes()
+        rel_type = SType(
+            REL,
+            labels=frozenset(_strip_label_backticks(t.getText().strip()) for t in types_ctx.oC_RelTypeName())
+            if types_ctx is not None
+            else None,
+        )
         if detail.oC_Variable() is None:
+            self.expr.record(detail, rel_type)
             return
         name = variable_name(detail.oC_Variable())
         variable_length = detail.oC_RangeLiteral() is not None
         bound = scope.get(name)
         if bound is None:
             self._undeclared(name, scope, mode=mode)
-            scope[name] = list_of(T_REL) if variable_length else T_REL
+            scope[name] = list_of(rel_type) if variable_length else rel_type
+            self.expr.record(detail, rel_type)
             return
+        self.expr.record(detail, bound if bound.kind == REL else rel_type)
         if mode in ("create", "merge"):
             raise semantic_error(
                 "VariableAlreadyBound",
@@ -507,6 +545,15 @@ def _check_row_count(expr: CypherParser.OC_ExpressionContext, keyword: str) -> N
             "NegativeIntegerArgument",
             f"{keyword}: Invalid input. '{text}' is not a valid value. Must be a non-negative integer.",
         )
+
+
+def _pattern_labels(labels: CypherParser.OC_NodeLabelsContext | None) -> frozenset[str] | None:
+    """The labels a node pattern writes, or ``None`` when it writes none."""
+    if labels is None:
+        return None
+    return frozenset(
+        _strip_label_backticks(nl.oC_LabelName().getText().strip()) for nl in labels.oC_NodeLabel()
+    )
 
 
 def _type_conflict(name: str, bound: SType, wanted: str) -> Exception:

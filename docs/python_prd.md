@@ -836,7 +836,7 @@ Property metadata fields:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `field` | string | Physical field name in the document. The translator does not apply it yet: it reads and writes each property under its Cypher name, so a `field` different from the property name is ignored (PRD §8.4, "Property renaming"). Entity resolution and the mapping's property listings do use it. |
+| `field` | string | Physical field name in the document (allows rename: conceptual `firstName` -> physical `first_name`; PRD §8.1, "Property fields"). Must not contain a backtick or a backslash. |
 | `type` | string | Data type: `string`, `number`, `boolean`, `array`, `object`, `date`, `geo_point`, `null` |
 | `indexed` | boolean | Whether the field has a persistent/hash index (for query optimization hints) |
 | `required` | boolean | Whether the field is always present (vs sparse/optional) |

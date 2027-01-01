@@ -46,12 +46,16 @@ class SType:
     ``mixed`` marks an ``ANY`` that is one element of a list the query shows
     holds values of several types (``UNWIND [1, 'a'] AS x``): such a value
     needs Cypher's cross-type order when sorted (``sort_keys``).
+    ``labels`` is, for a node or relationship, the labels or relationship
+    types its patterns give it (``None`` when they give none); the mapping
+    resolves its property names through them (``property_fields``).
     """
 
     kind: str
     elem: SType | None = None
     items: tuple[SType, ...] | None = None
     mixed: bool = False
+    labels: frozenset[str] | None = None
 
     @property
     def known(self) -> bool:
@@ -113,10 +117,30 @@ def common_type(types: list[SType]) -> SType:
         return T_NULL if types else T_ANY
     first = non_null[0]
     if all(t.kind == first.kind for t in non_null):
+        if first.kind in (NODE, REL):
+            return SType(first.kind, labels=merged_labels(non_null))
         if first.kind != LIST:
             return SType(first.kind)
         elems = [t.elem or T_ANY for t in non_null]
         return list_of(common_type(elems))
+    return T_ANY
+
+
+def merged_labels(types: list[SType]) -> frozenset[str] | None:
+    """The labels any of *types* may have: their union, or ``None`` (any
+    label) when one of them is not shown to have labels."""
+    if any(t.labels is None for t in types):
+        return None
+    return frozenset().union(*(t.labels or frozenset() for t in types))
+
+
+def merge_types(a: SType, b: SType) -> SType:
+    """One type for a value seen as *a* and as *b*: *a* when they agree, a node
+    or relationship with the labels of both, else :data:`T_ANY`."""
+    if a == b:
+        return a
+    if a.kind == b.kind and a.kind in (NODE, REL):
+        return SType(a.kind, labels=merged_labels([a, b]))
     return T_ANY
 
 

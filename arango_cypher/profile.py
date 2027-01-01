@@ -103,7 +103,9 @@ def build_cypher_profile() -> dict[str, Any]:
                 "with_then_match",
             ],
             "parameters": ["named_dollar_param", "positional_dollar_param"],
-            "property_access": ["dot_paths_nested_documents"],
+            # A mapping property stored under another field (``"title": {"field":
+            # "productName"}``) is read and written there (property_fields).
+            "property_access": ["dot_paths_nested_documents", "mapped_property_fields"],
             "functions": [
                 "size",
                 "toLower",
@@ -172,7 +174,7 @@ def build_cypher_profile() -> dict[str, Any]:
             "neo4j_builtin_procedures",
             "all_shortest_paths",
             "shortest_path_unbound_endpoints",
-            "property_field_renaming",
+            "map_writes_to_renamed_properties",
         ],
         "not_yet_supported_notes": {
             "complex_write_clause_pipelines": (
@@ -190,9 +192,9 @@ def build_cypher_profile() -> dict[str, Any]:
             ),
             "neo4j_builtin_procedures": "db.labels(), apoc.* and other Neo4j built-ins.",
             "shortest_path_unbound_endpoints": "Bind both endpoints earlier in the query first.",
-            "property_field_renaming": (
-                "A property is read and written under its Cypher name; a mapping property "
-                "whose field differs (title -> productName) is not applied, and is not refused."
+            "map_writes_to_renamed_properties": (
+                "SET n += $map, SET n = $map and CREATE (n:L $map) on a node or relationship whose "
+                "mapping stores a property under another field; a map literal is renamed key by key."
             ),
         },
         "validation": {

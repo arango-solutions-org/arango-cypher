@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 
+import pytest
+from arango_query_core import CoreError
+
 from arango_cypher import (
     PROFILE_SCHEMA_VERSION,
     get_cypher_profile,
@@ -159,16 +162,17 @@ def test_profile_not_yet_supported_are_refused():
     assert not _translates("MATCH (p:Person) RETURN time(p.name) AS t", temporal_strings=True)
 
 
-def test_profile_property_field_renaming_is_declared_and_not_applied():
-    # The translator maps labels and relationship types to collections, but reads
-    # and writes each property under its Cypher name: a mapping property whose
-    # ``field`` differs is ignored, not refused. When renaming is implemented this
-    # test fails, and the profile, the capability matrix and PRD §8.4 change with it.
+def test_profile_mapped_property_fields():
+    # A mapping property stored under another field is read and written there;
+    # a map of keys not known before it runs is refused for such an entity.
     from arango_query_core import MappingBundle
 
     from arango_cypher import translate
 
-    assert "property_field_renaming" in get_cypher_profile()["not_yet_supported"]
+    p = get_cypher_profile()
+    assert "mapped_property_fields" in p["supported"]["property_access"]
+    assert "property_field_renaming" not in p["not_yet_supported"]
+    assert "map_writes_to_renamed_properties" in p["not_yet_supported"]
     bundle = MappingBundle(
         conceptual_schema={
             "entities": [{"name": "Item", "labels": ["Item"], "properties": [{"name": "title"}]}],
@@ -188,8 +192,8 @@ def test_profile_property_field_renaming_is_declared_and_not_applied():
     )
     reads = translate("MATCH (i:Item) WHERE i.title = 'Chai' RETURN i.title", mapping=bundle)
     writes = translate("CREATE (i:Item {title: 'Chai'})", mapping=bundle)
-    assert "products" in reads.bind_vars.values()
     for out in (reads, writes):
-        assert "productName" not in out.aql
-        assert "productName" not in str(out.bind_vars)
-    assert ".title" in reads.aql
+        assert "productName" in out.aql
+        assert ".title" not in out.aql and "title:" not in out.aql
+    with pytest.raises(CoreError, match="stores properties under other names"):
+        translate("MATCH (i:Item) SET i += $m", mapping=bundle, params={"m": {}})

@@ -646,6 +646,24 @@ definitions and orphan collections name the collections that matter:
    post-pass that re-indents by `FOR` depth and prepends a `WITH` collection
    declaration for traversals.
 
+**Property fields.** A mapping may store a property under another field
+(`"title": {"field": "productName"}`). After the semantic check,
+`property_fields.py` rewrites each property key of a node or relationship in
+the parse tree to its field, so reads, filters, sorts, inline pattern maps,
+CREATE/MERGE maps, `SET`, `REMOVE` and the type and index lookups all use the
+stored name (`i.title` emits `i.productName`). Which entity's mapping applies
+comes from the labels or relationship types the query's patterns give the
+variable, tracked by `check_semantics` through `WITH`, `collect`/`UNWIND`,
+subqueries and plan steps; with none (`MATCH (n)`), every entity or
+relationship type that declares the property must name the same field, and
+labels that disagree are refused. Only values the query shows to be nodes or
+relationships are renamed: a parameter row or map keeps its keys. A column
+inferred from a property keeps the property's name (`{title: i.productName}`),
+as does a Cypher column name. A whole node or relationship (`RETURN n`,
+`properties(n)`, `keys(n)`, `n['title']`) is the document as stored, under
+its fields. A field containing a backtick or a backslash is refused
+(`INVALID_MAPPING`), since it reaches the AQL text as a name.
+
 **Semantic validation.** Between parse and emit, `check_semantics`
 (`_translate_v0/semantic_check.py`, expression rules in `semantic_expr.py`,
 types in `semantic_types.py`) runs Neo4j's compile-time semantic analysis over
@@ -1391,16 +1409,11 @@ multi-part write pipelines other than CREATE (mid-pipeline `DELETE`/`SET`
 before a following `WITH`) as one statement; a write that reads what the same
 query wrote runs as a multi-statement plan (§8.3.1).
 
-**Property renaming.** Labels and relationship types resolve to collections
-through the mapping, but each property is read and written under the name the
-Cypher query uses: `i.title` emits `i.title`. A mapping property whose `field`
-differs from its name (`"title": {"field": "productName"}`) is not applied and
-not refused, so the property reads as null and a filter on it matches nothing.
-The NL prompt lists properties by conceptual name, so NL queries are affected
-the same way; only entity resolution (§10) reads the mapped `field`. Until
-renaming is implemented, a mapping should keep each property's name equal to
-its stored field. Declared as `property_field_renaming` in the profile
-(§10.2); `tests/test_profile.py` pins the current behaviour.
+**Maps written whole to renamed properties.** `SET n += $map`, `SET n = $map`
+and `CREATE (n:Label $map)` on a node or relationship whose mapping stores a
+property under another field are refused: the map's keys are property names
+the translator cannot see to rename (see "Property fields", §8.1). A map
+literal is renamed key by key. Declared as `map_writes_to_renamed_properties`.
 
 **Label hierarchies (supertypes)** — a label whose members live under other
 labels, such as LDBC's `Message` ⊇ `Post`, `Comment`. WP-35 adds them in stages
