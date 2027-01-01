@@ -332,20 +332,3 @@ def _translate_standalone_in_query_call(
         raise CoreError("RETURN is required in v0 subset", code="UNSUPPORTED")
     _append_return(ret.oC_ProjectionBody(), lines=lines, bind_vars=bind_vars)
     return AqlQuery(text="\n".join(lines), bind_vars=bind_vars)
-
-
-def _inject_in_query_calls(
-    result: AqlQuery,
-    calls: list[CypherParser.OC_InQueryCallContext],
-    bind_vars: dict[str, Any],
-) -> AqlQuery:
-    """Inject in-query CALL lines into an existing AQL result, before the RETURN."""
-    call_lines: list[str] = []
-    for index, iqc in enumerate(calls):
-        call_lines.extend(in_query_call_lines(iqc, bind_vars, row=_call_row(index))[0])
-
-    result_lines = result.text.splitlines()
-    return_line = result_lines[-1] if result_lines else ""
-    body_lines = result_lines[:-1]
-    final_lines = body_lines + [f"  {cl}" for cl in call_lines] + [return_line]
-    return AqlQuery(text="\n".join(final_lines), bind_vars=result.bind_vars)

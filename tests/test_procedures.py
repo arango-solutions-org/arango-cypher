@@ -148,6 +148,49 @@ def test_in_query_call_with_where(registry: ExtensionRegistry) -> None:
     assert "LET city = " in out.aql and "FILTER " in out.aql
 
 
+@pytest.mark.parametrize(
+    ("query", "order"),
+    [
+        # The call is a loop of its own, so what follows it sees its rows.
+        ("MATCH (n:User) CALL test.labels() YIELD label RETURN label LIMIT 1", ["FOR n", "CALL", "LIMIT"]),
+        ("MATCH (n:User) CALL test.labels() YIELD label RETURN count(*) AS c", ["FOR n", "CALL", "COLLECT"]),
+        ("CALL test.labels() YIELD label MATCH (n:User) RETURN n, label", ["CALL", "FOR n"]),
+        (
+            "MATCH (a:User) CALL test.labels() YIELD label MATCH (b:User) RETURN a, b, label",
+            ["FOR a", "CALL", "FOR b"],
+        ),
+        ("UNWIND [1, 2] AS x CALL test.labels() YIELD label RETURN x, label", ["FOR x", "CALL", "RETURN {x"]),
+        (
+            "MATCH (n:User) UNWIND [1, 2] AS x CALL test.labels() YIELD label RETURN n, x, label",
+            ["FOR n", "FOR x", "CALL"],
+        ),
+        (
+            "MATCH (n:User) CALL test.labels() YIELD label UNWIND [1, 2] AS x RETURN n, x, label",
+            ["FOR n", "CALL", "FOR x"],
+        ),
+        (
+            "MATCH (n:User) WITH n LIMIT 1 CALL test.labels() YIELD label RETURN n, label",
+            ["FOR n", "LIMIT", "CALL"],
+        ),
+    ],
+)
+def test_clauses_run_in_the_order_written(registry: ExtensionRegistry, query: str, order: list[str]) -> None:
+    aql = _translate(query, registry).aql
+    places = [aql.find("FOR _call_row IN" if part == "CALL" else part) for part in order]
+    assert -1 not in places and places == sorted(places), aql
+
+
+def test_a_call_keeps_the_path_it_reads(registry: ExtensionRegistry) -> None:
+    register_table_procedure(registry, "test.n(k :: INTEGER?) :: (out :: INTEGER?)", [{"k": 1, "out": 10}])
+    query = "MATCH p = (n:User)-[:FOLLOWS*1..2]->(m) CALL test.n(length(p)) YIELD out RETURN out"
+    assert "LET p = " in _translate(query, registry).aql
+
+
+def test_return_star_includes_what_a_call_yields(registry: ExtensionRegistry) -> None:
+    aql = _translate("MATCH (n:User) CALL test.labels() YIELD label RETURN *", registry).aql
+    assert aql.rstrip().endswith("RETURN {n: n, label: label}")
+
+
 def test_call_after_with_binds_fresh_names(registry: ExtensionRegistry) -> None:
     """A name a WITH dropped can be yielded again (TCK Call6 [1])."""
     aql = _translate(

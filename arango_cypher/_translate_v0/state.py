@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -32,11 +32,12 @@ _active_case_insensitive_inline: ContextVar[bool] = ContextVar(
     default=False,
 )
 
-#: ``UNWIND`` clauses after the MATCH of a single-part query, as AQL ``FOR``
-#: lines and their variables: the RETURN compiler emits them first, so they
-#: precede any COLLECT, SORT or LIMIT of the projection (``_append_return``).
-_pending_unwinds: ContextVar[tuple[list[str], list[str]] | None] = ContextVar(
-    "_pending_unwinds", default=None
+#: ``UNWIND`` and procedure ``CALL`` clauses after the last MATCH of a
+#: single-part query. Called with the variable environment, it compiles them to
+#: AQL lines and the variables they bind: the RETURN compiler does that first, so
+#: they precede any COLLECT, SORT or LIMIT of the projection (``_append_return``).
+_pending_reading: ContextVar[Callable[[dict[str, str]], tuple[list[str], list[str]]] | None] = ContextVar(
+    "_pending_reading", default=None
 )
 
 #: The caller's parameter names: bind variables merged from a CALL subquery

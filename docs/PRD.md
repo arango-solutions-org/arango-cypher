@@ -1034,12 +1034,19 @@ dropped). Every UNWIND unwinds as Cypher does — `null` to no rows, a value
 that is not a list to one row — before a MATCH, a CREATE or a MERGE too
 (`unwind_source`; an AQL FOR over either is ERR 1563). A query whose only
 MATCHes are `OPTIONAL` runs its reading clauses in source order
-(`_translate_optional_only`): an `UNWIND` or procedure `CALL` before an
+(`_translate_reading_in_order`): an `UNWIND` or procedure `CALL` before an
 `OPTIONAL MATCH` feeds it one row at a time, and each row it does not match
 is null-extended (`UNWIND ['a', 'z'] AS x OPTIONAL MATCH (n {name: x})` is
 two rows; the whole result used to be null-extended once, losing rows). With
 no clause before it, it projects its RETURN over one row of null variables
 when nothing matches (`n.missing IS NULL` is true).
+
+A procedure `CALL` also runs where it is written: before, between or after the
+MATCHes and UNWINDs, and after a `WITH`. What follows it sees its rows, so a
+`LIMIT` or a `count(*)` after the call is over them, and `RETURN *` includes
+what it yields. (Until 2026-12 the call was added to the finished query: a
+`LIMIT` cut the rows before the call, a call before a MATCH could not be read by
+it, and one after an UNWIND was dropped.)
 
 **Where a pattern starts (WP-44).** A pattern compiles from its first node
 unless reading it backwards, with each relationship's direction flipped, starts

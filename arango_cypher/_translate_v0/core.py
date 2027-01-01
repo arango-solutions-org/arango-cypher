@@ -43,7 +43,7 @@ from .arithmetic import (
 )
 from .bind_names import _merge_bind_vars, _refuse_overwritten_params
 from .calls import (
-    _inject_in_query_calls,
+    _call_row,
     _translate_standalone_call,
     _translate_standalone_in_query_call,
     in_query_call_lines,
@@ -131,7 +131,7 @@ from .state import (
     _CompiledPattern,
     _HopMeta,
     _object_rows,
-    _pending_unwinds,
+    _pending_reading,
     _temporal_vars,
 )
 from .string_predicates import compile_string_predicate
@@ -441,13 +441,16 @@ def _translate_single_query(
     mandatory_matches: list[CypherParser.OC_MatchContext] = []
     optional_matches: list[CypherParser.OC_MatchContext] = []
     pre_unwinds: list[CypherParser.OC_UnwindContext] = []
-    post_unwinds: list[CypherParser.OC_UnwindContext] = []
     in_query_calls: list[CypherParser.OC_InQueryCallContext] = []
+    # UNWIND and CALL after the first MATCH, in query order.
+    after_match: list[CypherParser.OC_UnwindContext | CypherParser.OC_InQueryCallContext] = []
+    call_before_match = False
     seen_match = False
     for rc in reading_clauses:
         m = rc.oC_Match()
         if m is not None:
             seen_match = True
+            call_before_match = bool(in_query_calls)
             if m.OPTIONAL() is not None:
                 optional_matches.append(m)
             else:
@@ -456,14 +459,16 @@ def _translate_single_query(
         uw = rc.oC_Unwind()
         if uw is not None:
             if seen_match:
-                post_unwinds.append(uw)
+                after_match.append(uw)
             else:
                 pre_unwinds.append(uw)
             continue
         iqc = rc.oC_InQueryCall()
         if iqc is not None:
             in_query_calls.append(iqc)
-    unwind_clauses = pre_unwinds + post_unwinds
+            if seen_match:
+                after_match.append(iqc)
+    unwind_clauses = pre_unwinds + [c for c in after_match if isinstance(c, CypherParser.OC_UnwindContext)]
 
     # Standalone in-query CALL (no MATCH, no UNWIND)
     if not mandatory_matches and not optional_matches and not unwind_clauses:
@@ -475,6 +480,15 @@ def _translate_single_query(
             )
         raise CoreError("MATCH is required in v0 subset", code="UNSUPPORTED")
 
+    if not mandatory_matches or call_before_match or (in_query_calls and not seen_match):
+        ret = spq.oC_Return()
+        if seen_match or in_query_calls:
+            if ret is None:
+                raise CoreError("RETURN is required in v0 subset", code="UNSUPPORTED")
+            return _translate_reading_in_order(
+                reading_clauses, ret=ret, resolver=resolver, bind_vars=bind_vars
+            )
+
     # Standalone UNWIND (no MATCH at all)
     if not mandatory_matches and not optional_matches:
         if not unwind_clauses:
@@ -485,24 +499,13 @@ def _translate_single_query(
             bind_vars=bind_vars,
         )
 
-    if not mandatory_matches:
-        ret = spq.oC_Return()
-        if ret is None:
-            raise CoreError("RETURN is required in v0 subset", code="UNSUPPORTED")
-        return _translate_optional_only(reading_clauses, ret=ret, resolver=resolver, bind_vars=bind_vars)
-
-    unwinds_token = None
-    if post_unwinds:
-        # ``MATCH … UNWIND … RETURN``: the loops go before the projection
+    pending_token = None
+    if after_match:
+        # ``MATCH … UNWIND … CALL … RETURN``: the loops go before the projection
         # (``_append_return``), inside any UNWIND that came before the MATCH.
-        unwind_lines: list[str] = []
-        unwind_vars: list[str] = []
-        for uw in post_unwinds:
-            expr = unwind_source(uw.oC_Expression(), _compile_expression(uw.oC_Expression(), bind_vars))
-            var = uw.oC_Variable().getText().strip()
-            unwind_lines.append(f"  FOR {var} IN {expr}")
-            unwind_vars.append(var)
-        unwinds_token = _pending_unwinds.set((unwind_lines, unwind_vars))
+        pending_token = _pending_reading.set(
+            lambda var_env: _compile_reading_after_match(after_match, var_env=var_env, bind_vars=bind_vars)
+        )
     try:
         result = _translate_match_body(
             mandatory_matches,
@@ -512,8 +515,8 @@ def _translate_single_query(
             bind_vars=bind_vars,
         )
     finally:
-        if unwinds_token is not None:
-            _pending_unwinds.reset(unwinds_token)
+        if pending_token is not None:
+            _pending_reading.reset(pending_token)
 
     if pre_unwinds:
         # The MATCH runs once per unwound row. The loops go through
@@ -523,20 +526,52 @@ def _translate_single_query(
         final_lines = _compile_unwind_lines(pre_unwinds, bind_vars)
         final_lines.extend(f"  {ln}" for ln in result.text.splitlines())
         result = AqlQuery(text="\n".join(final_lines), bind_vars=result.bind_vars)
-
-    if in_query_calls:
-        result = _inject_in_query_calls(result, in_query_calls, bind_vars)
     return result
 
 
-def _translate_optional_only(
+def _compile_reading_after_match(
+    clauses: list[CypherParser.OC_UnwindContext | CypherParser.OC_InQueryCallContext],
+    *,
+    var_env: dict[str, str],
+    bind_vars: dict[str, Any],
+) -> tuple[list[str], list[str]]:
+    """The AQL lines of the UNWINDs and CALLs after a MATCH, in query order, and
+    the variables they bind. *var_env* gives the AQL names the MATCH chose."""
+    lines: list[str] = []
+    names: list[str] = []
+    calls = 0
+
+    def rewrite(expr: str) -> str:
+        return _rewrite_vars(expr, var_env) if var_env else expr
+
+    for clause in clauses:
+        if isinstance(clause, CypherParser.OC_InQueryCallContext):
+            call_lines, yielded = in_query_call_lines(
+                clause, bind_vars, row=_call_row(calls), rewrite=rewrite
+            )
+            calls += 1
+            lines.extend(f"  {ln}" for ln in call_lines)
+            names.extend(yielded)
+            continue
+        source = clause.oC_Expression()
+        var = clause.oC_Variable().getText().strip()
+        lines.append(
+            f"  FOR {var} IN {rewrite(unwind_source(source, _compile_expression(source, bind_vars)))}"
+        )
+        names.append(var)
+    return lines, names
+
+
+def _translate_reading_in_order(
     reading_clauses: list[CypherParser.OC_ReadingClauseContext],
     *,
     ret: CypherParser.OC_ReturnContext,
     resolver: MappingResolver,
     bind_vars: dict[str, Any],
 ) -> AqlQuery:
-    """A single-part query whose only MATCHes are OPTIONAL.
+    """A single-part query whose clauses must run in the order they are written:
+    its only MATCHes are OPTIONAL, or a procedure ``CALL`` comes before a MATCH
+    (``CALL search(…) YIELD node MATCH (node)-->(c)``).
 
     The reading clauses run in source order over the incoming rows, so an
     ``UNWIND`` or procedure ``CALL`` before an ``OPTIONAL MATCH`` feeds it one
@@ -550,18 +585,20 @@ def _translate_optional_only(
     lines: list[str] = []
     forbidden_vars: set[str] = set()
     var_env: dict[str, str] = {}
+    rel_type_exprs: dict[str, str] = {}
     _active_user_vars.set([])
     for rc in reading_clauses:
         m = rc.oC_Match()
         if m is not None:
-            new_env = _compile_optional_matches(
-                [m],
+            new_env, types = _compile_following_match(
+                m,
                 resolver=resolver,
                 bind_vars=bind_vars,
                 forbidden_vars=forbidden_vars,
-                bound_env=var_env,
+                var_env=var_env,
                 lines=lines,
             )
+            rel_type_exprs.update(types)
             var_env = {**var_env, **new_env}
             forbidden_vars.update(new_env.values())
             in_scope = list(_active_user_vars.get())
@@ -587,10 +624,16 @@ def _translate_optional_only(
             )
             continue
         raise CoreError(
-            "Only OPTIONAL MATCH, UNWIND and CALL … YIELD are supported before RETURN without a MATCH",
+            "Only MATCH, UNWIND and CALL … YIELD are supported before RETURN beside a CALL or OPTIONAL MATCH",
             code="NOT_IMPLEMENTED",
         )
-    _append_return(ret.oC_ProjectionBody(), lines=lines, bind_vars=bind_vars, var_env=var_env)
+    _append_return(
+        ret.oC_ProjectionBody(),
+        lines=lines,
+        bind_vars=bind_vars,
+        var_env=var_env,
+        rel_type_exprs=rel_type_exprs or None,
+    )
     return AqlQuery(text="\n".join(lines), bind_vars=bind_vars)
 
 
@@ -2047,10 +2090,17 @@ def _translate_multi_part_query(
                 uw, bind_vars=bind_vars, forbidden_vars=forbidden_vars, var_env=var_env, lines=lines
             )
             continue
+        iqc = child.oC_InQueryCall()
+        if iqc is not None:
+            var_env = _compile_pipeline_call(
+                iqc, bind_vars=bind_vars, forbidden_vars=forbidden_vars, var_env=var_env, lines=lines
+            )
+            seen_match = True
+            continue
         m = child.oC_Match()
         if m is None:
             raise CoreError(
-                "Only MATCH, and UNWIND after a MATCH, are supported before WITH in a query with MATCH",
+                "Only MATCH, CALL, and UNWIND after one of them, are supported before WITH in a query with MATCH",
                 code="NOT_IMPLEMENTED",
             )
         if not seen_match:
@@ -2098,10 +2148,16 @@ def _translate_multi_part_query(
                 tail_uw, bind_vars=bind_vars, forbidden_vars=forbidden_vars, var_env=var_env, lines=lines
             )
             continue
+        tail_iqc = rc.oC_InQueryCall()
+        if tail_iqc is not None:
+            var_env = _compile_pipeline_call(
+                tail_iqc, bind_vars=bind_vars, forbidden_vars=forbidden_vars, var_env=var_env, lines=lines
+            )
+            continue
         tm = rc.oC_Match()
         if tm is None:
             raise CoreError(
-                "Only MATCH and UNWIND are supported after WITH in v0 subset", code="NOT_IMPLEMENTED"
+                "Only MATCH, UNWIND and CALL are supported after WITH in v0 subset", code="NOT_IMPLEMENTED"
             )
         var_env, part_rel_type_exprs = _compile_following_match(
             tm,
@@ -4083,15 +4139,15 @@ def _append_return(
     var_env: dict[str, str] | None = None,
     rel_type_exprs: dict[str, str] | None = None,
 ) -> None:
-    pending = _pending_unwinds.get()
+    pending = _pending_reading.get()
     if pending is not None:
-        # ``MATCH … UNWIND … RETURN``: the UNWIND loops come before the
+        # ``MATCH … UNWIND … CALL … RETURN``: their loops come before the
         # projection's COLLECT/SORT/LIMIT, and their variables are in scope.
-        _pending_unwinds.set(None)
-        unwind_lines, unwind_vars = pending
-        lines.extend(unwind_lines)
+        _pending_reading.set(None)
+        read_lines, read_vars = pending(var_env or {})
+        lines.extend(read_lines)
         _active_user_vars.set(
-            [*_active_user_vars.get(), *(v for v in unwind_vars if v not in _active_user_vars.get())]
+            [*_active_user_vars.get(), *(v for v in read_vars if v not in _active_user_vars.get())]
         )
     distinct = proj.DISTINCT() is not None
     order_ctx = proj.oC_Order()
