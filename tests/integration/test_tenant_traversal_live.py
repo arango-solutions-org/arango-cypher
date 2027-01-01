@@ -62,11 +62,17 @@ def db() -> Iterator[Any]:
             sys_db.delete_database(_DB)
 
 
+def _binds(aql: str) -> dict[str, Any]:
+    """The session's binds the AQL references, as Layer 6 spreads them
+    (Layer 4's traversal boundary names ``@tenantKey`` for the tenant root)."""
+    return {name: _A for name in ("tenantId", "tenantKey") if f"@{name}" in aql}
+
+
 def _rewrite(db: Any, aql: str) -> str:
     out, _, _ = inject_tenant_scope(
         db=db,
         aql=aql,
-        bind_vars={"tenantId": _A},
+        bind_vars=_binds(aql),
         manifest=_manifest(),
         sharding_profile=_sharding_profile(),
         tenant_id=_A,
@@ -79,7 +85,7 @@ def _validate(db: Any, aql: str) -> None:
     validate_plan(
         db=db,
         aql=aql,
-        bind_vars={"tenantId": _A},
+        bind_vars=_binds(aql),
         manifest=_manifest(),
         sharding_profile=_sharding_profile(),
         session=_FakeSession(),
@@ -87,7 +93,7 @@ def _validate(db: Any, aql: str) -> None:
 
 
 def _run(db: Any, aql: str) -> list[Any]:
-    return list(db.aql.execute(aql, bind_vars={"tenantId": _A}))
+    return list(db.aql.execute(aql, bind_vars=_binds(aql)))
 
 
 @pytest.mark.parametrize(
@@ -136,10 +142,6 @@ def test_layer_5_accepts_a_traversal_only_when_it_prunes_and_filters(
         with pytest.raises(TenantScopeViolation) as exc_info:
             _validate(db, aql)
         assert exc_info.value.code == "UNCONSTRAINED_TRAVERSAL"
-
-
-def _binds(aql: str) -> dict[str, Any]:
-    return {"tenantId": _A} if "@tenantId" in aql else {}
 
 
 @pytest.mark.parametrize(

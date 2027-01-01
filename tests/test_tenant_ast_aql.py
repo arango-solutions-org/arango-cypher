@@ -691,6 +691,114 @@ class TestTraversal:
         )
         assert (out, changes) == (aql, [])
 
+    # A traversal from the tenant root: the plan lists Tenant (where it
+    # starts) and the edge collection. AQL tests the PRUNE on the start
+    # vertex, which has no tenant field, so the boundary keeps the
+    # session's own tenant document inside it.
+    _FROM_ROOT = (
+        "FOR t IN Tenant FILTER t._key == @tenantKey FOR v IN 1..1 OUTBOUND t TENANTOWNSASSET RETURN v"
+    )
+
+    @staticmethod
+    def _from_root_node(**extra: Any) -> dict[str, Any]:
+        node = _traversal_node(nid=3, vertex_outvar="v", edge_outvar=None)
+        node.update(
+            {
+                "graph": ["TENANTOWNSASSET"],
+                "vertexCollections": ["Tenant", "TENANTOWNSASSET"],
+                "edgeCollections": ["TENANTOWNSASSET"],
+                **extra,
+            }
+        )
+        return node
+
+    def test_a_traversal_that_may_reach_the_tenant_root_keeps_the_sessions_own_document(self) -> None:
+        out, _, changes = _inject(
+            aql=self._FROM_ROOT,
+            plan=_wrap_plan([_singleton_node(), self._from_root_node(), _return_node(nid=4)]),
+            bind_vars={"tenantId": "tenant-A-uuid", "tenantKey": "tenant-A-uuid"},
+        )
+        own = 'CONCAT("Tenant/", @tenantKey)'
+        assert out == (
+            "FOR t IN Tenant FILTER t._key == @tenantKey FOR v IN 1..1 OUTBOUND t TENANTOWNSASSET \n"
+            f"  PRUNE v.TENANT_HEX_ID != @tenantId AND v._id != {own}\n"
+            f"  FILTER v.TENANT_HEX_ID == @tenantId OR v._id == {own} RETURN v"
+        )
+        assert changes == [
+            f"Added PRUNE v.TENANT_HEX_ID != @tenantId AND v._id != {own} and "
+            f"FILTER v.TENANT_HEX_ID == @tenantId OR v._id == {own} to traversal over v"
+        ]
+
+    def test_a_second_pass_over_the_root_aware_boundary_changes_nothing(self) -> None:
+        """Its own EXPLAIN folds ``CONCAT("Tenant/", @tenantKey)`` to the
+        session's root ``_id``, and the FILTER into the node's condition."""
+
+        def compare(op: str, attr: str, value: str) -> dict[str, Any]:
+            return {
+                "type": op,
+                "subNodes": [
+                    {
+                        "type": "attribute access",
+                        "name": attr,
+                        "subNodes": [{"type": "reference", "name": "v"}],
+                    },
+                    {"type": "value", "value": value},
+                ],
+            }
+
+        aql = (
+            "FOR t IN Tenant FILTER t._key == @tenantKey FOR v IN 1..1 OUTBOUND t TENANTOWNSASSET \n"
+            '  PRUNE v.TENANT_HEX_ID != @tenantId AND v._id != CONCAT("Tenant/", @tenantKey)\n'
+            '  FILTER v.TENANT_HEX_ID == @tenantId OR v._id == CONCAT("Tenant/", @tenantKey) RETURN v'
+        )
+        node = self._from_root_node(
+            expression={
+                "type": "logical and",
+                "subNodes": [
+                    compare("compare !=", "TENANT_HEX_ID", "tenant-A-uuid"),
+                    compare("compare !=", "_id", "Tenant/tenant-A-uuid"),
+                ],
+            },
+            condition={
+                "type": "n-ary or",
+                "subNodes": [
+                    {
+                        "type": "n-ary and",
+                        "subNodes": [compare("compare ==", "TENANT_HEX_ID", "tenant-A-uuid")],
+                    },
+                    {"type": "n-ary and", "subNodes": [compare("compare ==", "_id", "Tenant/tenant-A-uuid")]},
+                ],
+            },
+        )
+        out, _, changes = _inject(
+            aql=aql,
+            plan=_wrap_plan([_singleton_node(), node, _return_node(nid=4)]),
+            bind_vars={"tenantId": "tenant-A-uuid", "tenantKey": "tenant-A-uuid"},
+        )
+        assert (out, changes) == (aql, [])
+
+    def test_a_tenant_root_whose_name_is_not_a_collection_name_is_left_out(self) -> None:
+        """The root's name comes from the request's mapping and is written
+        into the AQL as a string: one ArangoDB would not accept as a
+        collection name is left out, and the traversal stops at it."""
+        root = 'Ten"ant'
+        aql = "FOR v IN 1..1 OUTBOUND 'Employee/e1' LINK RETURN v"
+        node = _traversal_node(nid=3, vertex_outvar="v", edge_outvar=None)
+        node.update({"graph": ["LINK"], "vertexCollections": ["LINK"], "edgeCollections": ["LINK"]})
+        out, _, changes = _inject(
+            aql=aql,
+            plan=_wrap_plan([_singleton_node(), node, _return_node(nid=4)]),
+            sharding_profile={
+                "members": {root: {"kind": "tenant-root"}, "Employee": {"kind": "smartgraph"}},
+                "graphs": [],
+            },
+            collection_to_entity={root: "Tenant", "Employee": "Employee"},
+        )
+        assert "PRUNE v.TENANT_HEX_ID != @tenantId\n" in out
+        assert "FILTER v.TENANT_HEX_ID == @tenantId RETURN v" in out
+        assert "_id" not in out
+        assert len(changes) == 1
+
 
 # ---------------------------------------------------------------------------
 # 4. Subquery recursion

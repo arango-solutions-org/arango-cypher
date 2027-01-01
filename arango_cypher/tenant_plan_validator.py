@@ -70,6 +70,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
@@ -87,7 +88,9 @@ from .tenant_plan_collections import (
     collection_role,
     collection_tenant_field,
     collection_touches_tenant,
+    schema_collections,
     schema_touches_tenant,
+    tenant_root_collections,
     traversal_graph_name,
     traversal_reachable_vertex_collections,
     traversal_tenant_fields,
@@ -783,6 +786,13 @@ class _PlanWalker:
             tenant_field=field_name,
             sentinel=self.tenant_sentinel,
             filter_exprs=guarding_filter_exprs(self._nodes, node),
+            root_collections=tenant_root_collections(
+                schema_collections(self.manifest, self.sharding_profile, self.collection_to_entity),
+                self.manifest,
+                self.sharding_profile,
+                self.collection_to_entity,
+            ),
+            key_sentinel=self.tenant_key_sentinel,
         )
 
     # ---- Predicate detection ---------------------------------------------
@@ -1237,6 +1247,8 @@ def traversal_confined_to_tenant(
     tenant_field: str,
     sentinel: str | None,
     filter_exprs: list[dict[str, Any]],
+    root_collections: Sequence[str] = (),
+    key_sentinel: str | None = None,
 ) -> bool:
     """Whether a TraversalNode only reaches and yields the session tenant's
     vertices: its PRUNE holds for every vertex whose *tenant_field* is not
@@ -1249,32 +1261,103 @@ def traversal_confined_to_tenant(
     a path would carry them: both are needed. A real plan holds the PRUNE
     in the node's ``expression``; ``options.prune`` is read for hand-built
     plans.
+
+    One vertex outside the tenant field is the tenant's too: the session's
+    own document in a tenant-root collection (*root_collections*), whose
+    ``_id`` is ``<root>/<@tenantKey>``. The tenant root carries no tenant
+    field, and AQL tests the PRUNE on the start vertex, so without it a
+    traversal from ``MATCH (t:Tenant {_key: $tenantKey})`` would stop
+    where it starts. Both halves may leave that one document out of the
+    boundary (``<v>._id != CONCAT("<root>/", @tenantKey)`` in the PRUNE,
+    ``OR <v>._id == …`` in the FILTER); *key_sentinel* is the value
+    ``@tenantKey`` was planned as (:func:`validate_plan`).
     """
+
+    def own_root(operand: dict[str, Any]) -> bool:
+        return _is_own_root_id_operand(operand, root_collections=root_collections, key_sentinel=key_sentinel)
+
     prune = node.get("expression")
     if not isinstance(prune, dict):
         options = node.get("options")
         prune = options.get("prune") if isinstance(options, dict) else None
-    if not _holds_outside_tenant(prune, var_name=vertex_var, attr=tenant_field, sentinel=sentinel):
+    if not _holds_outside_tenant(
+        prune, var_name=vertex_var, attr=tenant_field, sentinel=sentinel, own_root=own_root
+    ):
         return False
 
-    def tenant_eq(cond: dict[str, Any]) -> bool:
-        return _eq_scopes_tenant(cond, var_name=vertex_var, attr=tenant_field, sentinel=sentinel)
+    def tenant_or_own_root(cond: dict[str, Any]) -> bool:
+        return _eq_scopes_tenant(
+            cond, var_name=vertex_var, attr=tenant_field, sentinel=sentinel
+        ) or _compares_id_to_own_root(cond, "compare ==", var_name=vertex_var, own_root=own_root)
 
-    if _condition_requires(node.get("condition"), tenant_eq):
+    if _condition_requires(node.get("condition"), tenant_or_own_root):
         return True
-    return any(
-        expr_scopes_tenant(expr, var_name=vertex_var, attr=tenant_field, sentinel=sentinel)
-        for expr in filter_exprs
-        if expr
+    return any(_condition_requires(expr, tenant_or_own_root) for expr in filter_exprs if expr)
+
+
+def _is_own_root_id_operand(
+    expr: dict[str, Any], *, root_collections: Sequence[str], key_sentinel: str | None
+) -> bool:
+    """The session's own tenant-root ``_id``: ``CONCAT("<root>/", @tenantKey)``
+    with ``@tenantKey`` the bind parameter or its planned *key_sentinel*,
+    or the ``"<root>/<sentinel>"`` value a real EXPLAIN folds it to. Any
+    other literal, another tenant's key among them, is not."""
+    if not root_collections:
+        return False
+    if _is_value_literal(expr):
+        value = _value_of_literal(expr)
+        return key_sentinel is not None and value in {f"{c}/{key_sentinel}" for c in root_collections}
+    if expr.get("type") != "function call" or str(expr.get("name", "")).upper() != "CONCAT":
+        return False
+    call_subs = expr.get("subNodes") or []
+    args_node = call_subs[0] if isinstance(call_subs, list) and len(call_subs) == 1 else None
+    args = args_node.get("subNodes") if isinstance(args_node, dict) else None
+    if not isinstance(args, list) or len(args) != 2 or not all(isinstance(a, dict) for a in args):
+        return False
+    prefix, key = args
+    return (
+        _is_value_literal(prefix)
+        and _value_of_literal(prefix) in {f"{c}/" for c in root_collections}
+        and _is_session_bind_operand(key, "tenantKey", sentinel=key_sentinel)
     )
 
 
-def _holds_outside_tenant(expr: Any, *, var_name: str, attr: str, sentinel: str | None) -> bool:
-    """Whether *expr* is true for every vertex whose ``<var>.<attr>`` is not
-    the session tenant: ``<var>.<attr> != @tenantId``, or an OR with such a
-    branch, or an AND of such parts. Anything else proves nothing."""
+def _compares_id_to_own_root(
+    expr: Any, kind: str, *, var_name: str, own_root: Callable[[dict[str, Any]], bool]
+) -> bool:
+    """``<var>._id <kind> <own root id>`` in either order (*kind* is the
+    plan's ``compare ==`` or ``compare !=``)."""
+    if not isinstance(expr, dict) or expr.get("type") != kind:
+        return False
+    subs = expr.get("subNodes") or []
+    if len(subs) != 2 or not all(isinstance(sub, dict) for sub in subs):
+        return False
+    lhs, rhs = subs
+    return (_is_attribute_access_on(lhs, var_name=var_name, attr="_id") and own_root(rhs)) or (
+        _is_attribute_access_on(rhs, var_name=var_name, attr="_id") and own_root(lhs)
+    )
+
+
+def _holds_outside_tenant(
+    expr: Any,
+    *,
+    var_name: str,
+    attr: str,
+    sentinel: str | None,
+    own_root: Callable[[dict[str, Any]], bool] | None = None,
+) -> bool:
+    """Whether *expr* is true for every vertex that is not the session
+    tenant's: ``<var>.<attr> != @tenantId``, or an OR with such a branch,
+    or an AND of such parts. ``<var>._id != <own root id>`` (*own_root*)
+    is such a part too: it is true for every vertex but the session's own
+    tenant document, which is the tenant's. Anything else proves
+    nothing."""
     if not isinstance(expr, dict):
         return False
+    if own_root is not None and _compares_id_to_own_root(
+        expr, "compare !=", var_name=var_name, own_root=own_root
+    ):
+        return True
     if expr.get("type") == "compare !=":
         subs = expr.get("subNodes") or []
         if len(subs) == 2 and all(isinstance(sub, dict) for sub in subs):
@@ -1289,14 +1372,14 @@ def _holds_outside_tenant(expr: Any, *, var_name: str, attr: str, sentinel: str 
         return False
     subs = [sub for sub in expr.get("subNodes") or []]
     kind = expr.get("type")
+
+    def holds(sub: Any) -> bool:
+        return _holds_outside_tenant(sub, var_name=var_name, attr=attr, sentinel=sentinel, own_root=own_root)
+
     if kind in {"n-ary or", "logical or"}:
-        return any(
-            _holds_outside_tenant(sub, var_name=var_name, attr=attr, sentinel=sentinel) for sub in subs
-        )
+        return any(holds(sub) for sub in subs)
     if kind in {"n-ary and", "logical and"}:
-        return bool(subs) and all(
-            _holds_outside_tenant(sub, var_name=var_name, attr=attr, sentinel=sentinel) for sub in subs
-        )
+        return bool(subs) and all(holds(sub) for sub in subs)
     return False
 
 

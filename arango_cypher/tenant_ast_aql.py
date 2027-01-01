@@ -97,6 +97,7 @@ PRD source-of-truth
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass, field
@@ -104,6 +105,7 @@ from typing import Any
 
 from .nl2cypher.tenant_ast_common import (
     TENANT_ID_BIND,
+    TENANT_KEY_BIND,
     UnknownEntityScope,
     predicate_for_collection,
 )
@@ -113,6 +115,7 @@ from .nl2cypher.tenant_scope import (
 )
 from .tenant_plan_collections import (
     collection_touches_tenant,
+    tenant_root_collections,
     traversal_graph_name,
     traversal_reachable_vertex_collections,
     traversal_tenant_fields,
@@ -126,6 +129,11 @@ from .tenant_plan_validator import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: A name ArangoDB accepts for a collection. A tenant-root collection whose
+#: name (from the request's mapping) is anything else is not written into
+#: the traversal boundary as a string literal (:meth:`_Rewriter.rewrite_traversal`).
+_COLLECTION_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_\-]{0,255}")
 
 
 __all__ = [
@@ -409,6 +417,8 @@ class _Rewriter:
     bind_vars: dict[str, Any] = field(default_factory=dict)
     #: The session tenant, as this pass's EXPLAIN resolves ``@tenantId``.
     tenant_id: str | None = None
+    #: The session's tenant key, as this pass's EXPLAIN resolves ``@tenantKey``.
+    tenant_key: str | None = None
     edits: list[_Edit] = field(default_factory=list)
     changes: list[str] = field(default_factory=list)
     seen_sites: set[str] = field(default_factory=set)
@@ -781,6 +791,16 @@ class _Rewriter:
         (<existing>)``; an existing ``OPTIONS {…}`` stays after the PRUNE,
         and the FILTER follows it.
 
+        When the traversal may reach a tenant-root collection, the
+        session's own document in it is inside the boundary too: the PRUNE
+        adds ``AND <v>._id != CONCAT("<root>/", @tenantKey)`` and the
+        FILTER ``OR <v>._id == CONCAT("<root>/", @tenantKey)``. The tenant
+        root has no tenant field and AQL tests the PRUNE on the start
+        vertex, so without it a traversal from
+        ``MATCH (t:Tenant {_key: $tenantKey})`` stops where it starts.
+        A root whose name is not a valid collection name is left out, and
+        the traversal then stops at it.
+
         Skipped when:
 
         * The graph is a disjoint smartgraph — storage enforces the
@@ -828,12 +848,21 @@ class _Rewriter:
         (tenant_field,) = fields
 
         vertex_outvar = _vertex_outvar_name(node) or "v"
+        roots = [
+            c
+            for c in tenant_root_collections(
+                vertex_colls, self.manifest, self.sharding_profile, self.collection_to_entity
+            )
+            if _COLLECTION_NAME_RE.fullmatch(c)
+        ]
         if traversal_confined_to_tenant(
             node,
             vertex_var=vertex_outvar,
             tenant_field=tenant_field,
             sentinel=self.tenant_id,
             filter_exprs=filter_exprs,
+            root_collections=roots,
+            key_sentinel=self.tenant_key,
         ):
             return
         edge_outvar = (
@@ -864,8 +893,19 @@ class _Rewriter:
             return
         self.seen_sites.add(site_key)
 
-        outside = f"{vertex_outvar}.{tenant_field} != @{TENANT_ID_BIND}"
-        inside = f"{vertex_outvar}.{tenant_field} == @{TENANT_ID_BIND}"
+        own_roots = [f"CONCAT({json.dumps(c + '/')}, @{TENANT_KEY_BIND})" for c in roots]
+        outside = " AND ".join(
+            [
+                f"{vertex_outvar}.{tenant_field} != @{TENANT_ID_BIND}",
+                *(f"{vertex_outvar}._id != {own}" for own in own_roots),
+            ]
+        )
+        inside = " OR ".join(
+            [
+                f"{vertex_outvar}.{tenant_field} == @{TENANT_ID_BIND}",
+                *(f"{vertex_outvar}._id == {own}" for own in own_roots),
+            ]
+        )
         inserts: list[tuple[int, str]] = []
         after = end
         existing_prune = re.match(r"\s*PRUNE\b", self.aql[end:], re.IGNORECASE)
@@ -1029,13 +1069,11 @@ def inject_tenant_scope(
         to the manifest's denorm_field and rejects collections that
         lack both.
     tenant_id, tenant_key:
-        Carried in the signature for symmetry with Layer 5 and to
-        document the session-bound values. The rewriter does not use
-        them directly — it only emits bind-variable *references* to
-        ``@tenantId`` / ``@tenantKey``. Supplied here so future
-        single-shot literal validation (e.g. "the caller's
-        bind_vars['tenantId'] must equal tenant_id") can be added
-        without changing the contract.
+        The session-bound values. The rewriter emits only bind-variable
+        *references* to ``@tenantId`` / ``@tenantKey``; it reads these
+        values to recognise, in the plan its EXPLAIN resolved, a tenant
+        boundary already in place (idempotency), the session's own
+        tenant-root document in a traversal's included.
     plan_override:
         Test-only: a hand-crafted plan dict that bypasses the
         :meth:`StandardDatabase.aql.explain` round-trip. Production
@@ -1120,6 +1158,7 @@ def inject_tenant_scope(
         collection_to_entity=collection_to_entity or {},
         bind_vars=augmented,
         tenant_id=tenant_id,
+        tenant_key=tenant_key,
     )
     _walk_plan(plan, rewriter)
     rewritten = rewriter.apply()
@@ -1130,7 +1169,4 @@ def inject_tenant_scope(
             tenant_id,
             rewriter.changes,
         )
-    # Silently unused; declared to match the prompt signature. See
-    # docstring "Parameters → tenant_id / tenant_key" for rationale.
-    _ = tenant_key
     return rewritten, augmented, list(rewriter.changes)

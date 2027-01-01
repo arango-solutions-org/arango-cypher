@@ -4,7 +4,9 @@
 Layer 3 writes for the tenant root — through Layers 4–6. ArangoDB resolves
 ``@tenantKey`` in the plan it returns, so Layer 5 plans it as a sentinel to
 tell the session's key from a literal one. A read of another tenant's
-document, or of every tenant's, is refused. The unit counterparts are in
+document, or of every tenant's, is refused. A traversal keeps the session's
+own tenant document inside its boundary, so one from the tenant root reaches
+the tenant's documents. The unit counterparts are in
 ``tests/test_tenant_plan_validator.py`` (``TestIndexNode``).
 """
 
@@ -20,6 +22,7 @@ from arango import ArangoClient
 from fastapi.testclient import TestClient
 
 from arango_cypher.service.safe_exec import _build_validator_inputs
+from arango_cypher.tenant_ast_aql import inject_tenant_scope
 from arango_cypher.tenant_plan_validator import TenantScopeViolation, validate_plan
 from tests.helpers.service_reload import fresh_service
 
@@ -148,14 +151,80 @@ def test_a_tenant_key_bind_other_than_the_sessions_is_refused(db: Any) -> None:
     assert exc_info.value.code == "TENANT_BIND_MISMATCH"
 
 
-def test_a_traversal_from_the_tenant_root_stops_at_the_root(db: Any) -> None:
-    # Layer 4's PRUNE tests the start vertex too, and the tenant document
-    # has no tenant field, so the traversal stops at its start, as it does
-    # at a start in global data (docs/multitenant_prd.md §7.2).
+def test_a_traversal_from_the_tenant_root_reaches_the_tenants_documents(db: Any) -> None:
+    # AQL tests the PRUNE on the start vertex too, and the tenant document
+    # has no tenant field: Layer 4 keeps the session's own tenant document
+    # inside the boundary, so the traversal goes on from it.
     resp = _execute(
         db,
         "MATCH (t:Tenant {_key: $tenantKey})-[:EMPLOYS]->(e:Employee) RETURN e.name AS name",
         {"tenantKey": _A},
     )
-    assert _names(resp) == []
-    assert "PRUNE e.tenant_id != @tenantId" in resp.json()["aql"]
+    assert _names(resp) == ["alice"]
+    aql = resp.json()["aql"]
+    assert 'PRUNE e.tenant_id != @tenantId AND e._id != CONCAT("Tenant/", @tenantKey)' in aql
+    assert 'FILTER e.tenant_id == @tenantId OR e._id == CONCAT("Tenant/", @tenantKey)' in aql
+
+
+def test_a_traversal_to_the_tenant_root_yields_only_the_sessions_own(db: Any) -> None:
+    resp = _execute(db, "MATCH (e:Employee)<-[:EMPLOYS]-(t:Tenant) RETURN t.name AS name")
+    assert _names(resp) == ["Tenant A"]
+
+
+def _run_raw(db: Any, aql: str) -> list[Any]:
+    """Layers 4 to 6 on *aql*, as ``/execute-aql`` runs it, with the
+    session's binds Layer 6 spreads."""
+    manifest, sharding_profile, coll_to_entity = _build_validator_inputs(MAPPING)
+    rewritten, _, _ = inject_tenant_scope(
+        db=db,
+        aql=aql,
+        bind_vars={},
+        manifest=manifest,
+        sharding_profile=sharding_profile,
+        tenant_id=_A,
+        tenant_key=_A,
+        collection_to_entity=coll_to_entity,
+    )
+    binds = {name: _A for name in ("tenantId", "tenantKey") if f"@{name}" in rewritten}
+    session = SimpleNamespace(token="tenant-root-it-raw", tenant_id=_A, tenant_key=_A, is_admin=False)
+    validate_plan(
+        db=db,
+        aql=rewritten,
+        bind_vars=binds,
+        manifest=manifest,
+        sharding_profile=sharding_profile,
+        collection_to_entity=coll_to_entity,
+        session=session,
+    )
+    return list(db.aql.execute(rewritten, bind_vars=binds))
+
+
+def test_a_traversal_from_another_tenants_root_returns_nothing(db: Any) -> None:
+    rows = _run_raw(db, f"FOR e IN 1..1 OUTBOUND 'Tenant/{_B}' EMPLOYS RETURN e.name")
+    assert rows == []
+
+
+def test_a_path_from_the_tenant_root_carries_only_the_sessions_documents(db: Any) -> None:
+    rows = _run_raw(db, f"FOR e, r, p IN 1..1 OUTBOUND 'Tenant/{_A}' EMPLOYS RETURN p.vertices[*]._id")
+    assert rows == [[f"Tenant/{_A}", "Employee/e1"]]
+
+
+def test_layer_5_refuses_a_boundary_around_another_tenants_root(db: Any) -> None:
+    manifest, sharding_profile, coll_to_entity = _build_validator_inputs(MAPPING)
+    session = SimpleNamespace(token="tenant-root-it-raw", tenant_id=_A, tenant_key=_A, is_admin=False)
+    aql = (
+        f"FOR e IN 1..1 OUTBOUND 'Tenant/{_B}' EMPLOYS "
+        f"PRUNE e.tenant_id != @tenantId AND e._id != 'Tenant/{_B}' "
+        f"FILTER e.tenant_id == @tenantId OR e._id == 'Tenant/{_B}' RETURN e.name"
+    )
+    with pytest.raises(TenantScopeViolation) as exc_info:
+        validate_plan(
+            db=db,
+            aql=aql,
+            bind_vars={"tenantId": _A},
+            manifest=manifest,
+            sharding_profile=sharding_profile,
+            collection_to_entity=coll_to_entity,
+            session=session,
+        )
+    assert exc_info.value.code == "UNCONSTRAINED_TRAVERSAL"
