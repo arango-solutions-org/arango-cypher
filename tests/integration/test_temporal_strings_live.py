@@ -48,6 +48,13 @@ VALUES = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _snippet_scope() -> Iterator[None]:
+    """Each test builds its snippets in a scope of its own, numbered from ``_tv0``."""
+    with ts.translation_scope(False):
+        yield
+
+
 @pytest.fixture(scope="module")
 def db() -> Iterator[Any]:
     if os.environ.get("RUN_INTEGRATION") != "1":

@@ -98,10 +98,19 @@ def _lit(text: str) -> str:
 
 
 def _fresh() -> str:
+    """The next ``_tv<n>`` name of the running ``translation_scope``.
+
+    A snippet is built only inside a scope: the translator opens one per
+    translation, and a test of a snippet opens its own. A counter made up
+    here would outlive the call and number the next caller's bindings from
+    wherever this one stopped.
+    """
     counter = _next_binding.get()
-    if counter is None:  # outside a translation (unit tests of a snippet)
-        counter = [0]
-        _next_binding.set(counter)
+    if counter is None:
+        raise RuntimeError(
+            "a temporal snippet was built outside temporal_strings.translation_scope(); "
+            "its _tv<n> binding names need the scope's counter"
+        )
     n = counter[0]
     counter[0] += 1
     return f"_tv{n}"

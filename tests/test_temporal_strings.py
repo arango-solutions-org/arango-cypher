@@ -8,6 +8,9 @@ pin where the option applies and that it changes nothing when off.
 
 from __future__ import annotations
 
+import contextvars
+from collections.abc import Iterator
+
 import pytest
 
 from arango_cypher import translate
@@ -28,6 +31,13 @@ QUERIES = [
 
 def _aql(query: str, **options: bool) -> str:
     return translate(query, mapping=MAPPING, **options).aql
+
+
+@pytest.fixture(autouse=True)
+def _snippet_scope() -> Iterator[None]:
+    """Each test builds its snippets in a scope of its own, numbered from ``_tv0``."""
+    with ts.translation_scope(False):
+        yield
 
 
 @pytest.mark.parametrize("query", QUERIES)
@@ -82,6 +92,29 @@ def test_accessor_reads_maps_and_nodes_as_before() -> None:
     assert aql.endswith(": _tv0.year))")
     with pytest.raises(ValueError):
         ts.accessor("x", "fortnight")
+
+
+def test_a_snippet_is_refused_outside_a_translation_scope() -> None:
+    """Without a scope there is no counter to number its bindings from."""
+    with pytest.raises(RuntimeError, match="translation_scope"):
+        contextvars.Context().run(ts.accessor, "x", "year")
+
+
+def test_each_scope_numbers_its_bindings_from_zero() -> None:
+    """A scope's counter ends with it: the next scope starts again at ``_tv0``."""
+
+    def build_twice() -> list[str]:
+        names = []
+        for _ in range(2):
+            with ts.translation_scope(False):
+                names.append(ts.accessor("x", "year"))
+        with pytest.raises(RuntimeError):
+            ts.accessor("x", "year")
+        return names
+
+    first, second = contextvars.Context().run(build_twice)
+    assert first == second
+    assert first.endswith(": _tv0.year))")
 
 
 def test_snippets_never_raise_in_an_arm() -> None:
