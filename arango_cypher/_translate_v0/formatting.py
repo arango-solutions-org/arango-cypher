@@ -74,6 +74,7 @@ def _prepend_with_collections(result: AqlQuery, resolver: MappingResolver) -> Aq
                 edge_collections.add(ec)
 
     vertex_collections: set[str] = set()
+    views: set[str] = set()  # bound as ``@@`` too, but not collections
 
     for key, val in result.bind_vars.items():
         if key.startswith("@") and isinstance(val, str) and val:
@@ -86,6 +87,8 @@ def _prepend_with_collections(result: AqlQuery, resolver: MappingResolver) -> Aq
             coll = emap.get("collectionName")
             if isinstance(coll, str) and coll and coll not in edge_collections:
                 vertex_collections.add(coll)
+            views.update(entry["view"] for entry in emap.get("textIndexes") or () if "view" in entry)
+    vertex_collections -= views
 
     if not vertex_collections:
         return result

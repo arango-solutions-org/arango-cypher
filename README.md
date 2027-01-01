@@ -80,7 +80,7 @@ The v0 translator supports:
 
 - `CASE` expressions — generic (`CASE WHEN ... THEN ... END`) and simple form (auto-expanded)
 
-- `CALL ... YIELD` — standalone and in-query procedure calls; `CALL arango.*` procedures via registry (`fulltext`, `near`, `within`, `shortest_path`, `k_shortest_paths`)
+- `CALL ... YIELD` — standalone and in-query procedure calls; `CALL arango.*` procedures via registry (`search_text`, `fulltext`, `near`, `within`, `shortest_path`, `k_shortest_paths`)
 
 - Embedded relationships — mapping-driven `EMBEDDED` style lowers `(u:User)-[:HAS_ADDRESS]->(a:Address)` to `LET a = u.address` (object) or `FOR t IN TO_ARRAY(u.tags)` (array), no edge collection needed
 
@@ -376,6 +376,15 @@ result = translate(
     registry=registry,
 )
 print(result.aql)  # FOR doc IN FULLTEXT(...) RETURN doc
+
+# Text search through the ArangoSearch view that serves the property. A mapping
+# from get_mapping(db) records which one does.
+result = translate(
+    "CALL arango.search_text('Ticket', 'body', 'late delivery', 10) YIELD node, score "
+    "RETURN node.body AS body, score ORDER BY score DESC",
+    mapping=mapping,
+    registry=registry,
+)
 ```
 
 ### HTTP service

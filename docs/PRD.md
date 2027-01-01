@@ -531,10 +531,18 @@ physical ends, so every analyzer-derived edge printed `?('?') -> ?('?')`, a
 list-valued end raised `TypeError`, and the hint derived direction from
 cardinality, which walks every child → parent edge the wrong way.
 
+**What can be searched.** Acquisition records, on each entity, which of its
+properties a text view serves and with which analyzer
+(`"textIndexes": [{"view", "analyzer", "fields"}]`, by arango-query-core's
+`record_search_indexes`, shared with `arango-sparql-py`). Only a view whose
+analyzer splits text into words is recorded, since a search through any other
+would be wrong without saying so. `CALL arango.search_text` (§9) reads it. A
+user who may not read the views gets a mapping without them.
+
 ### 7.3 Change detection & two-tier cache
 
 Two fingerprints drive a cheap read-only probe: a **shape fingerprint** (collection
-set + types + full index digests, stable under ordinary writes) and a **full
+set + types + full index digests + views, stable under ordinary writes) and a **full
 fingerprint** (shape + row counts). `describe_schema_change(db)` returns one of
 `unchanged` / `stats_changed` / `shape_changed` / `no_cache`, letting long-running
 services skip unnecessary re-introspection:
@@ -1034,12 +1042,19 @@ dropped). Every UNWIND unwinds as Cypher does — `null` to no rows, a value
 that is not a list to one row — before a MATCH, a CREATE or a MERGE too
 (`unwind_source`; an AQL FOR over either is ERR 1563). A query whose only
 MATCHes are `OPTIONAL` runs its reading clauses in source order
-(`_translate_optional_only`): an `UNWIND` or procedure `CALL` before an
+(`_translate_reading_in_order`): an `UNWIND` or procedure `CALL` before an
 `OPTIONAL MATCH` feeds it one row at a time, and each row it does not match
 is null-extended (`UNWIND ['a', 'z'] AS x OPTIONAL MATCH (n {name: x})` is
 two rows; the whole result used to be null-extended once, losing rows). With
 no clause before it, it projects its RETURN over one row of null variables
 when nothing matches (`n.missing IS NULL` is true).
+
+A procedure `CALL` also runs where it is written: before, between or after the
+MATCHes and UNWINDs, and after a `WITH`. What follows it sees its rows, so a
+`LIMIT` or a `count(*)` after the call is over them, and `RETURN *` includes
+what it yields. (Until 2026-12 the call was added to the finished query: a
+`LIMIT` cut the rows before the call, a call before a MATCH could not be read by
+it, and one after an UNWIND was dropped.)
 
 **Where a pattern starts (WP-44).** A pattern compiles from its first node
 unless reading it backwards, with each relationship's direction flipped, starts
@@ -1583,7 +1598,29 @@ ArangoDB-native capabilities to Cypher, arity-checked and allow/deny-list aware:
 - **Document** — `attributes`, `has`, `merge`, `unset`, `keep`, `zip`, `value`,
   `values`, `flatten`, `parse_identifier`, `document`.
 - **Procedures** (`CALL arango.*`) — `fulltext`, `near`, `within`,
-  `shortest_path`, `k_shortest_paths`.
+  `shortest_path`, `k_shortest_paths`, and the search procedure below.
+- **Text search** —
+  `CALL arango.search_text('Ticket', 'body', 'late delivery', 10) YIELD node, score`
+  (`arango_cypher/extensions/search_procedures.py`). It names a label and a
+  property; the mapping says which view serves them (§7.2).
+  - It finds the nodes of the label whose property holds every word of the
+    text, as the view's analyzer reads both (`text_en` ignores case and
+    endings). A null text, or one with no words (`'?'`), finds nothing.
+  - `score` is BM25: higher is better, and comparable only within one search.
+  - The optional limit keeps the best matches of the label (among equal scores,
+    any). It is applied inside the call, so a MATCH or WHERE after it can leave
+    fewer rows; to limit last, write `ORDER BY score DESC LIMIT n`.
+  - The label and the property are strings written in the query. The text is a
+    string, a parameter or any expression, such as a property matched before.
+    The limit is a positive integer or a parameter. Anything else is refused.
+  - A property with no such view is refused (`SEARCH_INDEX_MISSING`, naming what
+    can be searched), since searching a view that does not hold it finds nothing
+    and says nothing. A label stored in several collections is refused
+    (`UNSUPPORTED`).
+  - In a schema with tenant data, a tenant-bound session refuses it
+    (`UNCHECKED_PLAN_NODE`, §11), until the tenant layers can guard a view.
+  - It answers as `text:query` does in `arango-sparql-py`, and both are tested
+    with the same questions (`tests/fixtures/field_service/`).
 - **Registered procedures** (`arango_cypher/procedures.py`). Any other
   procedure is registered on the `ExtensionRegistry` passed to `translate`, and
   follows the invocation protocol. Its compiler receives a

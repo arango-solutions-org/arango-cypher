@@ -145,6 +145,7 @@ def build_cypher_profile() -> dict[str, Any]:
                 "arango.within",
                 "arango.shortest_path",
                 "arango.k_shortest_paths",
+                "arango.search_text",
             ],
             "embedded_relationship_styles": ["EMBEDDED"],
             # Neo4j and APOC built-ins are not among these (see not_yet_supported).

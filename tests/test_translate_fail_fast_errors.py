@@ -24,9 +24,10 @@ from tests.helpers.mapping_fixtures import mapping_bundle_for
         (
             # UNWIND after WITH now compiles (test_translate_optional_match_rows);
             # an in-query CALL there still fails closed.
+            # CALL after WITH is supported, so what is refused is the procedure.
             "MATCH (n:User)\nWITH n\nCALL db.labels() YIELD label\nRETURN n, label",
-            "NOT_IMPLEMENTED",
-            "Only MATCH and UNWIND are supported after WITH",
+            "UNSUPPORTED",
+            "db.labels",
         ),
         # Relationship type guardrails. Untyped relationships (``-->`` /
         # ``-[]->`` / ``-[r]->``) are now supported when a single edge

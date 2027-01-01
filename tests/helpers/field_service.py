@@ -171,10 +171,15 @@ def edges(data: FieldService, layout: Layout) -> dict[str, list[dict[str, Any]]]
 
 
 def mapping(layout: Layout) -> MappingBundle:
-    """The layout's mapping, in the shape ``arangodb-schema-analyzer`` exports."""
+    """The layout's mapping, in the shape ``arangodb-schema-analyzer`` exports,
+    with the text view that schema acquisition records."""
 
     def kind(value: str) -> dict[str, str]:
         return {"typeField": "kind", "typeValue": value} if layout.labelled else {}
+
+    def text_indexes(label: str) -> dict[str, Any]:
+        entry = {"view": layout.view, "analyzer": ANALYZER, "fields": ["body"]}
+        return {"textIndexes": [entry]} if "body" in PROPERTIES[label] else {}
 
     entity_style = "LABEL" if layout.labelled else "COLLECTION"
     edge_style, edge_key = (
@@ -196,7 +201,13 @@ def mapping(layout: Layout) -> MappingBundle:
         },
         physical_mapping={
             "entities": {
-                label: {"style": entity_style, "collectionName": name, **kind(label)}
+                label: {
+                    "style": entity_style,
+                    "collectionName": name,
+                    **kind(label),
+                    "properties": {p: {"field": p} for p in PROPERTIES[label]},
+                    **text_indexes(label),
+                }
                 for label, name in layout.labels.items()
             },
             "relationships": {

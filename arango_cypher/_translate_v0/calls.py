@@ -1,9 +1,11 @@
 """CALL / procedure clause compilation for the v0 translator.
 
-Two kinds of procedure reach a ``CALL`` (see :mod:`arango_cypher.procedures`):
+Three kinds of procedure reach a ``CALL`` (see :mod:`arango_cypher.procedures`):
 
 * ``arango.*`` procedures, whose registry compilers take the compiled argument
   list and return an AQL expression of values;
+* the ``arango.*`` search procedures, whose compilers also read the mapping and
+  return the columns of their rows;
 * every other registered procedure, which follows the invocation protocol:
   its compiler receives a :class:`ProcedureInvocation` and returns a
   :class:`CompiledProcedure` (an AQL expression of row objects and the names
@@ -17,15 +19,23 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from arango_query_core import AqlQuery, CoreError
+from arango_query_core import AqlQuery, CoreError, ExtensionRegistry
 
 from .._antlr.CypherParser import CypherParser
-from ..procedures import CompiledProcedure, ProcedureInvocation
+from ..procedures import (
+    NOT_LITERAL,
+    CompiledProcedure,
+    ProcedureInvocation,
+    SearchArgument,
+    SearchInvocation,
+)
 from .arithmetic import BOOL, FLOAT, INT, LIST, MAP, NUMBER, STRING, _static_type
 from .columns import object_key
-from .naming import _aql_bind_name
+from .literals import cypher_string_value, parse_integer_literal
+from .naming import _aql_bind_name, _strip_label_backticks
 from .semantic_errors import CypherSemanticError, semantic_error
-from .state import _active_registry, _active_user_params, _active_user_vars
+from .semantic_expr import sole_operand
+from .state import _active_registry, _active_resolver, _active_user_params, _active_user_vars
 
 
 def _same(text: str) -> str:
@@ -123,6 +133,61 @@ def _implicit_parameter(name: str) -> str:
     return _aql_bind_name(f"${name}")
 
 
+def _search_argument(
+    arg: CypherParser.OC_ExpressionContext, bind_vars: dict[str, Any], rewrite: Callable[[str], str]
+) -> SearchArgument:
+    from .core import _compile_expression
+
+    literal: Any = NOT_LITERAL
+    constant = sole_operand(arg, CypherParser.OC_LiteralContext)
+    if isinstance(constant, CypherParser.OC_LiteralContext):
+        number = constant.oC_NumberLiteral()
+        if constant.StringLiteral() is not None:
+            literal = cypher_string_value(constant.getText())
+        elif constant.NULL() is not None:
+            literal = None
+        elif number is not None and number.oC_IntegerLiteral() is not None:
+            literal = parse_integer_literal(constant.getText())
+    parameter = sole_operand(arg, CypherParser.OC_ParameterContext)
+    return SearchArgument(
+        source=arg.getText().strip(),
+        type=_static_cypher_type(arg),
+        literal=literal,
+        parameter=_strip_label_backticks(parameter.getText()[1:]) if parameter is not None else None,
+        compile=lambda: rewrite(_compile_expression(arg, bind_vars)),
+    )
+
+
+def _compile_search(
+    name: str,
+    raw_args: list[CypherParser.OC_ExpressionContext],
+    registry: ExtensionRegistry,
+    bind_vars: dict[str, Any],
+    rewrite: Callable[[str], str],
+) -> _Compiled:
+    from .core import _node_label_filters
+
+    resolver = _active_resolver.get()
+    if resolver is None:
+        raise CoreError(f"{name} needs a mapping", code="INVALID_MAPPING")
+
+    def label_filters(var: str, label: str) -> list[str]:
+        spec = resolver.resolve_entity(label)
+        return _node_label_filters(var, [label], label, spec, bind_vars, key_base="search")
+
+    compiled = registry.compile_procedure(
+        name,
+        SearchInvocation(
+            name=name,
+            arguments=tuple(_search_argument(a, bind_vars, rewrite) for a in raw_args),
+            resolver=resolver,
+            label_filters=label_filters,
+        ),
+        bind_vars,
+    )
+    return _Compiled(compiled.aql, compiled.columns)
+
+
 def _compile_procedure(
     proc_ctx: ProcedureContext,
     *,
@@ -130,6 +195,7 @@ def _compile_procedure(
     bind_vars: dict[str, Any],
     rewrite: Callable[[str], str] = _same,
 ) -> _Compiled:
+    from ..extensions.search_procedures import SEARCH_PROCEDURES
     from .core import _compile_expression
 
     name = _extract_procedure_name(proc_ctx)
@@ -143,6 +209,8 @@ def _compile_procedure(
                 f"arango.* procedure '{name}' requires a registry (pass TranslateOptions(registry=...) to translate)",
                 code="EXTENSIONS_DISABLED",
             )
+        if name.lower() in SEARCH_PROCEDURES:
+            return _compile_search(name.lower(), raw_args, registry, bind_vars, rewrite)
         args = [rewrite(_compile_expression(a, bind_vars)) for a in raw_args]
         return _Compiled(registry.compile_procedure(name.lower(), args, bind_vars), None)
     if registry is None:
@@ -332,20 +400,3 @@ def _translate_standalone_in_query_call(
         raise CoreError("RETURN is required in v0 subset", code="UNSUPPORTED")
     _append_return(ret.oC_ProjectionBody(), lines=lines, bind_vars=bind_vars)
     return AqlQuery(text="\n".join(lines), bind_vars=bind_vars)
-
-
-def _inject_in_query_calls(
-    result: AqlQuery,
-    calls: list[CypherParser.OC_InQueryCallContext],
-    bind_vars: dict[str, Any],
-) -> AqlQuery:
-    """Inject in-query CALL lines into an existing AQL result, before the RETURN."""
-    call_lines: list[str] = []
-    for index, iqc in enumerate(calls):
-        call_lines.extend(in_query_call_lines(iqc, bind_vars, row=_call_row(index))[0])
-
-    result_lines = result.text.splitlines()
-    return_line = result_lines[-1] if result_lines else ""
-    body_lines = result_lines[:-1]
-    final_lines = body_lines + [f"  {cl}" for cl in call_lines] + [return_line]
-    return AqlQuery(text="\n".join(final_lines), bind_vars=result.bind_vars)

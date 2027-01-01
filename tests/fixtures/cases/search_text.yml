@@ -1,0 +1,91 @@
+version: 1
+cases:
+- id: C1429
+  name: 'search_text: a label with its own collection, a nested field, no limit'
+  mapping_fixture: text_search
+  extensions_enabled: true
+  cypher: CALL arango.search_text('Ticket', 'summary', 'late delivery') YIELD node, score RETURN node, score
+  expected:
+    aql: |-
+      FOR _call_row IN (FOR _search_node IN @@searchView SEARCH LENGTH(TOKENS(@searchText, @searchAnalyzer)) > 0 AND ANALYZER(TOKENS(@searchText, @searchAnalyzer) ALL == _search_node.@searchField, @searchAnalyzer) OPTIONS {collections: [@searchCollection]} LET _search_score = BM25(_search_node) RETURN {node: _search_node, score: _search_score})
+        LET node = _call_row["node"]
+        LET score = _call_row["score"]
+        RETURN {node: node, score: score}
+    bind_vars:
+      searchText: late delivery
+      '@searchView': support_text
+      searchAnalyzer: text_en
+      searchField:
+      - details
+      - summary
+      searchCollection: tickets
+- id: C1430
+  name: 'search_text: a label that shares its collection, with a limit'
+  mapping_fixture: text_search
+  extensions_enabled: true
+  cypher: CALL arango.search_text('Note', 'body', $q, 10) YIELD node, score
+  expected:
+    aql: |-
+      FOR _call_row IN (FOR _search_node IN @@searchView SEARCH LENGTH(TOKENS(@q, @searchAnalyzer)) > 0 AND ANALYZER(TOKENS(@q, @searchAnalyzer) ALL == _search_node.@searchField, @searchAnalyzer) OPTIONS {collections: [@searchCollection]} FILTER _search_node[@searchTypeField] == @searchTypeValue LET _search_score = BM25(_search_node) SORT _search_score DESC LIMIT @searchLimit RETURN {node: _search_node, score: _search_score})
+        LET node = _call_row["node"]
+        LET score = _call_row["score"]
+        RETURN {node: node, score: score}
+    bind_vars:
+      searchLimit: 10
+      '@searchView': support_text
+      searchAnalyzer: text_en
+      searchField:
+      - body
+      searchCollection: documents
+      searchTypeField: kind
+      searchTypeValue: Note
+- id: C1431
+  name: 'search_text: the match goes on from what was found'
+  mapping_fixture: text_search
+  extensions_enabled: true
+  cypher: CALL arango.search_text('Ticket', 'summary', 'late', 5) YIELD node AS t MATCH (t)-[:AT_SITE]->(s:Site) RETURN s.name AS site
+  expected:
+    aql: |-
+      WITH @@withCollection0, @@withCollection1
+      FOR _call_row IN (FOR _search_node IN @@searchView SEARCH LENGTH(TOKENS(@searchText, @searchAnalyzer)) > 0 AND ANALYZER(TOKENS(@searchText, @searchAnalyzer) ALL == _search_node.@searchField, @searchAnalyzer) OPTIONS {collections: [@searchCollection]} LET _search_score = BM25(_search_node) SORT _search_score DESC LIMIT @searchLimit RETURN {node: _search_node, score: _search_score})
+        LET t = _call_row["node"]
+        FOR s, r IN 1..1 OUTBOUND t @@edgeCollection
+          FILTER s[@vTypeField] == @vTypeValue
+          RETURN {site: s.name}
+    bind_vars:
+      searchText: late
+      searchLimit: 5
+      '@searchView': support_text
+      searchAnalyzer: text_en
+      searchField:
+      - details
+      - summary
+      searchCollection: tickets
+      '@edgeCollection': at_site
+      vTypeField: kind
+      vTypeValue: Site
+      '@withCollection0': documents
+      '@withCollection1': tickets
+- id: C1432
+  name: 'search_text: for each node matched before it'
+  mapping_fixture: text_search
+  extensions_enabled: true
+  cypher: MATCH (s:Site) CALL arango.search_text('Note', 'body', s.name) YIELD node RETURN s.name AS site, node.body AS note
+  expected:
+    aql: |-
+      FOR s IN @@collection
+        FILTER s[@typeField] == @typeValue
+        FOR _call_row IN (FOR _search_node IN @@searchView SEARCH LENGTH(TOKENS(s.name, @searchAnalyzer)) > 0 AND ANALYZER(TOKENS(s.name, @searchAnalyzer) ALL == _search_node.@searchField, @searchAnalyzer) OPTIONS {collections: [@searchCollection]} FILTER _search_node[@searchTypeField] == @searchTypeValue LET _search_score = BM25(_search_node) RETURN {node: _search_node, score: _search_score})
+          LET node = _call_row["node"]
+          RETURN {site: s.name, note: node.body}
+    bind_vars:
+      '@collection': documents
+      typeField: kind
+      typeValue: Site
+      '@searchView': support_text
+      searchAnalyzer: text_en
+      searchField:
+      - body
+      searchCollection: documents
+      searchTypeField: kind
+      searchTypeValue: Note

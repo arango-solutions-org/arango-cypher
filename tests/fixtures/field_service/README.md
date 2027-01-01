@@ -30,8 +30,8 @@ until `waits_for` is removed.
 Five of them are answered today, and wrongly: G1, G2 and G4 let in a site
 stored as a polygon or a line, G3-clockwise returns the sites outside the
 district, and G8 returns nothing, because with a geo index ArangoDB reads
-`GEO_CONTAINS(...) == false` as `GEO_CONTAINS(...)`. The text and vector
-questions are refused, since their procedures do not exist yet.
+`GEO_CONTAINS(...) == false` as `GEO_CONTAINS(...)`. The vector
+questions are refused, since their procedure does not exist yet.
 
 ## The traps
 

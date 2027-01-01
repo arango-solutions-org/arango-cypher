@@ -97,3 +97,39 @@ def test_in_query_calls(db: Any, registry: ExtensionRegistry) -> None:
         registry,
     )
     assert rows == [{"c": 3, "label": "A"}, {"c": 3, "label": "B"}, {"c": 3, "label": "C"}]
+
+
+_PEOPLE = "UNWIND [1, 2] AS n "
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        # A limit or a count after the call is over the call's rows, not over those before it.
+        (_PEOPLE + "CALL test.labels() YIELD label RETURN n, label ORDER BY n, label LIMIT 4",
+         [(1, "A"), (1, "B"), (1, "C"), (2, "A")]),
+        (_PEOPLE + "CALL test.labels() YIELD label RETURN n, count(label) AS c", [(1, 3), (2, 3)]),
+        ("MATCH (u:User) CALL test.labels() YIELD label RETURN u.age AS n, count(*) AS c", [(1, 3), (2, 3)]),
+        ("MATCH (u:User) CALL test.labels() YIELD label RETURN u.age AS n, label ORDER BY label, n LIMIT 3",
+         [(1, "A"), (2, "A"), (1, "B")]),
+        # A call before, between and after the matches.
+        ("CALL test.num(42) YIELD out MATCH (u:User) RETURN u.age AS n, out", [(1, "wisdom"), (2, "wisdom")]),
+        ("CALL test.ages() YIELD age MATCH (u:User) WHERE u.age = age RETURN u.age AS n, age", [(2, 2)]),
+        ("MATCH (a:User) CALL test.ages() YIELD age MATCH (b:User {age: age}) RETURN a.age AS n, b.age AS m",
+         [(1, 2), (2, 2)]),
+        ("MATCH (u:User) UNWIND [10, 20] AS x CALL test.ages() YIELD age RETURN u.age AS n, x + age AS m",
+         [(1, 12), (1, 13), (1, 22), (1, 23), (2, 12), (2, 13), (2, 22), (2, 23)]),
+        ("MATCH (u:User) WITH u ORDER BY u.age LIMIT 1 CALL test.ages() YIELD age RETURN u.age AS n, age",
+         [(1, 2), (1, 3)]),
+    ],
+)  # fmt: skip
+def test_clauses_run_in_the_order_written(
+    db: Any, registry: ExtensionRegistry, query: str, expected: list[tuple[Any, ...]]
+) -> None:
+    register_table_procedure(registry, "test.ages() :: (age :: INTEGER?)", [{"age": 2}, {"age": 3}])
+    if not db.has_collection("vertices"):
+        db.create_collection("vertices").insert_many(
+            [{"type": "User", "labels": ["User"], "age": age} for age in (1, 2)]
+        )
+    rows = [tuple(row.values()) for row in _rows(db, query, registry)]
+    assert (rows if "ORDER BY n" in query or "ORDER BY label" in query else sorted(rows)) == expected

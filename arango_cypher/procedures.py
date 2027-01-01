@@ -15,7 +15,10 @@ standalone call, ``YIELD … WHERE``), for void procedures (no outputs: an
 in-query call leaves the rows as they are), and for implicit arguments
 (``CALL p`` takes each input from the parameter of the same name). (The
 ``arango.*`` procedures predate this protocol: their compilers receive the
-compiled argument list and return an AQL expression of values.)
+compiled argument list and return an AQL expression of values. The search
+procedures among them (:mod:`arango_cypher.extensions.search_procedures`) get a
+:class:`SearchInvocation`, which also has the mapping, and return a
+:class:`CompiledProcedure`.)
 
 :class:`TableProcedure` is a ready-made compiler: a procedure whose result is a
 fixed table of rows, keyed by its inputs. A call returns, in table order, the
@@ -42,7 +45,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from arango_query_core import CoreError, ExtensionRegistry
+from arango_query_core import CoreError, ExtensionRegistry, MappingResolver
 
 from ._translate_v0.semantic_errors import semantic_error
 
@@ -174,6 +177,39 @@ class ProcedureInvocation:
     parameter: Callable[[str], str]
 
 
+#: A :class:`SearchArgument` that is not a string or integer literal.
+NOT_LITERAL: Any = object()
+
+
+@dataclass(frozen=True)
+class SearchArgument:
+    """One argument of a search procedure, before it is compiled: what it
+    compiles to depends on what it is for."""
+
+    source: str
+    """As the query writes it, for messages."""
+    type: str | None
+    """Its Cypher type where the query shows it, as ``arg_types`` above."""
+    literal: Any
+    """The value of a string or integer literal, ``None`` for ``null``, else
+    :data:`NOT_LITERAL`."""
+    parameter: str | None
+    """The name of the parameter it is, when it is one."""
+    compile: Callable[[], str]
+    """Its AQL. It may add bind variables, so call it only to use the result."""
+
+
+@dataclass(frozen=True)
+class SearchInvocation:
+    """What the translator tells the compiler of a search procedure."""
+
+    name: str
+    arguments: tuple[SearchArgument, ...]
+    resolver: MappingResolver
+    label_filters: Callable[[str, str], list[str]]
+    """The AQL tests that a document *(variable, label)* has the label."""
+
+
 @dataclass(frozen=True)
 class CompiledProcedure:
     """A compiled call: *aql* evaluates to an array of row objects keyed by
@@ -278,11 +314,14 @@ def register_table_procedure(
 
 
 __all__ = [
+    "NOT_LITERAL",
     "CompiledProcedure",
     "ProcedureCompiler",
     "ProcedureField",
     "ProcedureInvocation",
     "ProcedureSignature",
+    "SearchArgument",
+    "SearchInvocation",
     "TableProcedure",
     "parse_signature",
     "register_procedure",
