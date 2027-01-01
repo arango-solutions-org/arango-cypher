@@ -172,6 +172,7 @@ def build_cypher_profile() -> dict[str, Any]:
             "neo4j_builtin_procedures",
             "all_shortest_paths",
             "shortest_path_unbound_endpoints",
+            "property_field_renaming",
         ],
         "not_yet_supported_notes": {
             "complex_write_clause_pipelines": (
@@ -189,6 +190,10 @@ def build_cypher_profile() -> dict[str, Any]:
             ),
             "neo4j_builtin_procedures": "db.labels(), apoc.* and other Neo4j built-ins.",
             "shortest_path_unbound_endpoints": "Bind both endpoints earlier in the query first.",
+            "property_field_renaming": (
+                "A property is read and written under its Cypher name; a mapping property "
+                "whose field differs (title -> productName) is not applied, and is not refused."
+            ),
         },
         "validation": {
             "validate_cypher_profile_behavior": (

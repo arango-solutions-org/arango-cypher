@@ -1391,6 +1391,17 @@ multi-part write pipelines other than CREATE (mid-pipeline `DELETE`/`SET`
 before a following `WITH`) as one statement; a write that reads what the same
 query wrote runs as a multi-statement plan (§8.3.1).
 
+**Property renaming.** Labels and relationship types resolve to collections
+through the mapping, but each property is read and written under the name the
+Cypher query uses: `i.title` emits `i.title`. A mapping property whose `field`
+differs from its name (`"title": {"field": "productName"}`) is not applied and
+not refused, so the property reads as null and a filter on it matches nothing.
+The NL prompt lists properties by conceptual name, so NL queries are affected
+the same way; only entity resolution (§10) reads the mapped `field`. Until
+renaming is implemented, a mapping should keep each property's name equal to
+its stored field. Declared as `property_field_renaming` in the profile
+(§10.2); `tests/test_profile.py` pins the current behaviour.
+
 **Label hierarchies (supertypes)** — a label whose members live under other
 labels, such as LDBC's `Message` ⊇ `Post`, `Comment`. WP-35 adds them in stages
 (decision D8). A conceptual entity lists its members in `subtypes`, and
