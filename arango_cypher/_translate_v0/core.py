@@ -101,6 +101,7 @@ from .pattern_reversal import from_bound_end, from_selective_end
 from .percentiles import parse_percentile, percentile_value
 from .pipeline_writes import append_midquery_writes, refuse_after_write, split_writes
 from .plan_steps import translate_step
+from .property_fields import apply_property_fields
 from .scopes import is_referenced, outer_bound_names
 from .semantic_check import check_semantics
 from .shortest_path import (
@@ -132,6 +133,7 @@ from .state import (
     _HopMeta,
     _object_rows,
     _pending_reading,
+    _property_names,
     _temporal_vars,
 )
 from .string_predicates import compile_string_predicate
@@ -211,6 +213,7 @@ def translate_v0(
     user_vars_token = _active_user_vars.set([])
     user_params_token = _active_user_params.set(frozenset(params or {}))
     temporal_token = _temporal_vars.set({})
+    property_names_token = _property_names.set({})
     const_token = _const_env.set(MappingProxyType({}))
     sort_types_token = SORT_VALUE_TYPES.set({})
     step = opts.step_input
@@ -249,6 +252,7 @@ def translate_v0(
         _active_user_vars.reset(user_vars_token)
         _active_user_params.reset(user_params_token)
         _temporal_vars.reset(temporal_token)
+        _property_names.reset(property_names_token)
         _const_env.reset(const_token)
         _active_path_vars.reset(path_token)
         _active_warnings.reset(warn_token)
@@ -274,7 +278,8 @@ def _translate_v0_inner(
     step_imports = (
         {i.name: i.kind for i in step.imports} if step is not None and step.rows_param is not None else None
     )
-    check_semantics(tree, imports=step_imports)
+    var_types = check_semantics(tree, imports=step_imports)
+    _property_names.get().update(apply_property_fields(tree, resolver, var_types))
     _rename_invalid_aql_variables(tree)
     _quote_aql_reserved_names(tree)
     refuse_shortest_path_in_writes(tree)
@@ -4526,8 +4531,14 @@ def _append_return_aggregation(
 def _infer_key(expr: str) -> str | None:
     # Best-effort key inference for `n.prop.subprop` → `subprop`; only a plain
     # property path (a dotted AQL expression such as a ternary is not one).
+    # A property the mapping stores under another field keeps its own name.
     if re.fullmatch(r"[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)+", expr):
-        return expr.split(".")[-1].strip()
+        key = expr.split(".")[-1].strip()
+        return _property_names.get().get(key, key)
+    quoted = re.fullmatch(r"[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*\s*\.\s*`([^`]+)`", expr)
+    if quoted is not None:
+        # A field AQL needs quoted (``first name``): only a renamed one names a column.
+        return _property_names.get().get(quoted.group(1))
     if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", expr):
         # A folded constant compiles to ``true`` / ``false`` / ``null``: a
         # reserved word is not a usable bare object key (ERR 1501).
@@ -4548,7 +4559,7 @@ def _unique_projection_key(key: str, expr: str, used: set[str]) -> str:
     if key in used:
         m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)", expr)
         if m:
-            key = f"{m.group(1)}_{m.group(2)}"
+            key = f"{m.group(1)}_{_property_names.get().get(m.group(2), m.group(2))}"
     if key in used:
         i = 2
         while _affix_name(key, suffix=f"_{i}") in used:

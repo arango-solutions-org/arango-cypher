@@ -1,0 +1,66 @@
+version: 1
+cases:
+- id: C1433
+  name: reads, filters and sorts a property by the field the mapping stores it in; the column keeps its name
+  mapping_fixture: renamed_fields
+  extensions_enabled: false
+  cypher: MATCH (p:Product) WHERE p.price > 10 RETURN p.title, p.sku ORDER BY p.price
+  expected:
+    aql: "FOR p IN @@collection\n  FILTER (p.unitPrice != null AND p.unitPrice > 10)\n  SORT (p.unitPrice == null),\
+      \ p.unitPrice\n  RETURN {title: p.productName, sku: p.sku}"
+    bind_vars:
+      '@collection': products
+- id: C1434
+  name: relationship and LPG properties stored under other fields
+  mapping_fixture: renamed_fields
+  extensions_enabled: false
+  cypher: MATCH (r:Review)-[:REVIEWS]->(p:Product)-[s:SUPPLIED_BY]->(x:Supplier) WHERE s.since >= 2020 RETURN r.text
+    AS text, x.name AS supplier
+  expected:
+    aql: "WITH @@withCollection0, @@uCollection, @@withCollection1, @@withCollection2\nFOR r IN @@uCollection\n\
+      \  FILTER r[@uTypeField] == @uTypeValue\n  FOR p, r_1 IN 1..1 OUTBOUND r @@edgeCollection\n    FOR x, s IN\
+      \ 1..1 OUTBOUND p @@edgeCollection2\n      FILTER r_1._id != s._id\n      FILTER (s.startYear != null AND\
+      \ s.startYear >= 2020)\n      RETURN {text: r.body, supplier: x.companyName}"
+    bind_vars:
+      '@uCollection': nodes
+      uTypeField: type
+      uTypeValue: Review
+      '@edgeCollection': reviews
+      '@edgeCollection2': supplied_by
+      '@withCollection0': books
+      '@withCollection1': products
+      '@withCollection2': suppliers
+- id: C1435
+  name: CREATE writes each property under its field
+  mapping_fixture: renamed_fields
+  extensions_enabled: false
+  cypher: 'CREATE (:Product {title: ''Chai'', price: 18})'
+  expected:
+    aql: 'INSERT {productName: ''Chai'', unitPrice: 18} INTO @@collection'
+    bind_vars:
+      '@collection': products
+- id: C1436
+  name: MERGE matches and writes properties under their fields
+  mapping_fixture: renamed_fields
+  extensions_enabled: false
+  cypher: 'MERGE (p:Product {title: ''Chai''}) ON CREATE SET p.price = 18 ON MATCH SET p.price = 19'
+  expected:
+    aql: 'UPSERT {productName: ''Chai''}
+
+      INSERT {productName: ''Chai'', unitPrice: 18}
+
+      UPDATE {unitPrice: 19}
+
+      IN @@collection'
+    bind_vars:
+      '@collection': products
+- id: C1437
+  name: SET, SET += of a map literal and REMOVE write fields
+  mapping_fixture: renamed_fields
+  extensions_enabled: false
+  cypher: 'MATCH (p:Product {sku: ''A1''}) SET p.title = ''Chai'', p += {price: 19} REMOVE p.added'
+  expected:
+    aql: "FOR p IN @@collection\n  FILTER (p.sku == 'A1')\n  UPDATE p WITH MERGE(p, {productName: 'Chai'}, {unitPrice:\
+      \ 19}, {\"createdOn\": null}) IN @@collection OPTIONS {keepNull: false}"
+    bind_vars:
+      '@collection': products

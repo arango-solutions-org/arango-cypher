@@ -67,11 +67,15 @@ TEMPORAL_ACCESSORS = frozenset(
 
 
 def temporal_properties(resolver: MappingResolver) -> dict[str, str]:
-    """Property name → declared temporal type, over every entity and relationship."""
+    """Stored field → declared temporal type, over every entity and relationship.
+
+    Keyed by field, as the AQL reads a property once ``property_fields`` has
+    renamed it; for a property stored under its own name the two agree.
+    """
     out: dict[str, str] = {}
     for name in [*resolver.all_entity_labels(), *resolver.all_relationship_types()]:
-        for prop, info in resolver.resolve_properties(name).items():
+        for info in resolver.resolve_properties(name).values():
             declared = str(info.type or "").lower()
             if declared in TEMPORAL_TYPES:
-                out.setdefault(prop, declared)
+                out.setdefault(info.field, declared)
     return out

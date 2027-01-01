@@ -202,15 +202,17 @@ def declared_property_type(prop: str, resolver: MappingResolver | None) -> str |
 
     The variable's label is not known where an expression compiles, so every
     entity and relationship that declares *prop* must agree; one undeclared
-    or conflicting declaration leaves the type unknown.
+    or conflicting declaration leaves the type unknown. *prop* is the key as
+    the AQL reads it: a property the mapping stores under another field was
+    renamed to that field (``property_fields``), so declarations match by field.
     """
     if resolver is None:
         return None
     found: set[str | None] = set()
     for name in [*resolver.all_entity_labels(), *resolver.all_relationship_types()]:
-        info = resolver.resolve_properties(name).get(prop)
-        if info is not None:
-            found.add(_DECLARED_TYPES.get(str(info.type or "").lower()))
+        for info in resolver.resolve_properties(name).values():
+            if info.field == prop:
+                found.add(_DECLARED_TYPES.get(str(info.type or "").lower()))
     return found.pop() if len(found) == 1 else None
 
 

@@ -1,0 +1,166 @@
+{
+  "conceptualSchema": {
+    "entities": [
+      {
+        "name": "Product",
+        "labels": [
+          "Product"
+        ],
+        "properties": [
+          {
+            "name": "title"
+          },
+          {
+            "name": "price"
+          },
+          {
+            "name": "added"
+          },
+          {
+            "name": "sku"
+          }
+        ]
+      },
+      {
+        "name": "Supplier",
+        "labels": [
+          "Supplier"
+        ],
+        "properties": [
+          {
+            "name": "name"
+          }
+        ]
+      },
+      {
+        "name": "Book",
+        "labels": [
+          "Book"
+        ],
+        "properties": [
+          {
+            "name": "title"
+          }
+        ]
+      },
+      {
+        "name": "Review",
+        "labels": [
+          "Review"
+        ],
+        "properties": [
+          {
+            "name": "text"
+          },
+          {
+            "name": "stars"
+          }
+        ]
+      }
+    ],
+    "properties": [],
+    "relationships": [
+      {
+        "type": "SUPPLIED_BY",
+        "fromEntity": "Product",
+        "toEntity": "Supplier",
+        "properties": [
+          {
+            "name": "since"
+          }
+        ]
+      },
+      {
+        "type": "REVIEWS",
+        "fromEntity": "Review",
+        "toEntity": "Product",
+        "properties": []
+      }
+    ]
+  },
+  "metadata": {
+    "notes": "Hand-written: properties stored under other field names (property_fields)."
+  },
+  "physicalMapping": {
+    "entities": {
+      "Product": {
+        "style": "COLLECTION",
+        "collectionName": "products",
+        "properties": {
+          "title": {
+            "field": "productName",
+            "type": "string"
+          },
+          "price": {
+            "field": "unitPrice",
+            "type": "number"
+          },
+          "added": {
+            "field": "createdOn",
+            "type": "date"
+          },
+          "sku": {
+            "field": "sku",
+            "type": "string"
+          }
+        }
+      },
+      "Supplier": {
+        "style": "COLLECTION",
+        "collectionName": "suppliers",
+        "properties": {
+          "name": {
+            "field": "companyName",
+            "type": "string"
+          }
+        }
+      },
+      "Book": {
+        "style": "COLLECTION",
+        "collectionName": "books",
+        "properties": {
+          "title": {
+            "field": "title",
+            "type": "string"
+          }
+        }
+      },
+      "Review": {
+        "style": "LABEL",
+        "collectionName": "nodes",
+        "typeField": "type",
+        "typeValue": "Review",
+        "properties": {
+          "text": {
+            "field": "body",
+            "type": "string"
+          },
+          "stars": {
+            "field": "rating",
+            "type": "number"
+          }
+        }
+      }
+    },
+    "relationships": {
+      "SUPPLIED_BY": {
+        "style": "DEDICATED_COLLECTION",
+        "edgeCollectionName": "supplied_by",
+        "domain": "Product",
+        "range": "Supplier",
+        "properties": {
+          "since": {
+            "field": "startYear",
+            "type": "number"
+          }
+        }
+      },
+      "REVIEWS": {
+        "style": "DEDICATED_COLLECTION",
+        "edgeCollectionName": "reviews",
+        "domain": "Review",
+        "range": "Product"
+      }
+    }
+  }
+}

@@ -231,11 +231,12 @@ def is_duration(ctx: Any) -> bool:
 
 
 def declared_encoding(prop: str, resolver: MappingResolver) -> str:
-    """The encoding every declaration of *prop* agrees on, else ``""``."""
+    """The encoding every declaration of the field *prop* agrees on, else ``""``."""
     found = {
         info.encoding
         for name in [*resolver.all_entity_labels(), *resolver.all_relationship_types()]
-        if (info := resolver.resolve_properties(name).get(prop)) is not None
+        for info in resolver.resolve_properties(name).values()
+        if info.field == prop
     }
     return found.pop() if len(found) == 1 else ""
 
