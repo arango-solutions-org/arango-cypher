@@ -19,6 +19,7 @@ __all__ = [
     "collection_role",
     "collection_tenant_field",
     "collection_touches_tenant",
+    "tenant_root_collections",
     "traversal_graph_name",
     "traversal_reachable_vertex_collections",
     "traversal_tenant_fields",
@@ -107,6 +108,28 @@ def collection_touches_tenant(
     if role in {EntityTenantRole.TENANT_SCOPED, EntityTenantRole.TENANT_ROOT}:
         return True
     return kind in {"smartgraph", "regular"}
+
+
+def tenant_root_collections(
+    collections: list[str],
+    manifest: TenantScopeManifest,
+    sharding_profile: dict[str, Any] | None,
+    collection_to_entity: dict[str, str],
+) -> list[str]:
+    """The tenant-root collections among *collections*: those whose entity
+    is ``TENANT_ROOT`` and whose layout is not satellite or system.
+
+    A collection several entities share takes the most guarded one's role
+    (``safe_exec._collection_to_entity_map``), so one that also holds
+    tenant-scoped rows is not a root here: a document in it keyed like the
+    tenant could be another entity's.
+    """
+    return [
+        c
+        for c in dict.fromkeys(collections)
+        if collection_layout_kind(c, sharding_profile) not in {"satellite", "system"}
+        and collection_role(c, manifest, collection_to_entity) is EntityTenantRole.TENANT_ROOT
+    ]
 
 
 def traversal_reachable_vertex_collections(

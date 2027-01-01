@@ -1,11 +1,12 @@
 # Disjoint SmartGraph Multi-Tenancy — PRD + Implementation Plan
 Date: 2026-04-21  
-Last updated: 2026-12-31  
+Last updated: 2027-01-01  
 Status: **Draft — Phase 1 (MT-0 / MT-1 / MT-5) shipped in Wave 7; Phase 2 (MT-2 / MT-3a / MT-4) shipped in Wave 8 (2026-05-27, PR #30); MT-3b (Layer 3 service-route wiring) + MT-6 (Layer 5 plan-shape LRU) + MT-7 (admin cross-tenant bypass + audit stream) shipped 2026-07-05.** All of Phase 3 is complete; only MT-8 (ongoing security review / red-team corpus) remains. Standalone document; to be merged into `python_prd.md` — see §Merge notes.
 
 ### Changelog
 | Date | Changes |
 |------|---------|
+| 2027-01-01 | **A traversal from the tenant root reaches the tenant's documents.** AQL tests a traversal's PRUNE on its start vertex, and the tenant root document has no tenant field, so a traversal from `MATCH (t:Tenant {_key: $tenantKey})` returned nothing. Layer 4's boundary now keeps the session's own tenant document inside it (`AND v._id != CONCAT("<root>/", @tenantKey)` in the PRUNE, `OR v._id == …` in the FILTER) when the traversal may reach a tenant-root collection, and Layer 5 accepts that one document, by the `@tenantKey` sentinel, and no other (§7.2, §8.2). A traversal from global data still stops at its start. Live: `test_tenant_root_live.py`. |
 | 2026-12-31 | **A tenant-bound session reads its own tenant document.** Layer 5 EXPLAINs `@tenantKey` as a sentinel, as it does `@tenantId`, so a real plan's `_key == @tenantKey` on the tenant root is recognised (before, every tenant-root read was refused on ArangoDB). Only the tenant root may be read by the tenant key, and a `tenantKey` bind must be the session's. A traversal from the root document still stops at it (§7.2). Live: `test_tenant_root_live.py`. |
 | 2026-12-31 | **A shared collection is guarded as its most guarded entity.** In an LPG mapping a collection several entities share maps to its `TENANT_SCOPED` entity, else its `TENANT_ROOT`, for both Layer 4 and Layer 5 (§8.5), whatever order the mapping lists them in. |
 | 2026-12-31 | **Counts in a tenant-bound session (§9.4).** `POST /explain` explains the Layer 4 rewrite, certified by Layer 5, without the plan's size estimates; `POST /aql-profile` returns no scan counts; `GET /schema/introspect` serves no document or edge counts; `GET /schema/statistics` refuses with 403 `UNSCOPED_STATISTICS`. |
@@ -467,10 +468,17 @@ Walk every AQL AST node:
     edge collections may reach any collection the schema knows (the plan
     lists only the ones the query names, none for a fixed start vertex),
     so it is guarded whenever any of them is tenant-scoped. The PRUNE also
-    applies to the start vertex and to global vertices (no tenant field):
-    such a traversal from global data, or from the tenant root document
-    (`MATCH (t:Tenant {_key: $tenantKey})-[:R]->(e)`), returns nothing in
-    a tenant session.
+    applies to the start vertex and to global vertices (no tenant field),
+    so a traversal from global data returns nothing in a tenant session.
+    When the traversal may reach a tenant-root collection, the session's
+    own tenant document is inside the boundary too:
+      PRUNE v.<field> != @tenantId AND v._id != CONCAT("<root>/", @tenantKey)
+      FILTER v.<field> == @tenantId OR v._id == CONCAT("<root>/", @tenantKey)
+    so `MATCH (t:Tenant {_key: $tenantKey})-[:R]->(e)` goes on from the
+    session's tenant document, and one that reaches a tenant root yields
+    the session's own and no other. A root whose name (from the request's
+    mapping) is not a valid collection name is left out of the AQL, and
+    the traversal stops at it.
 
   LET x = (<subquery>)
     recurse with the same pass; the subquery shares bind-var scope
@@ -564,7 +572,7 @@ The pseudocode above is the original design sketch; the shipped walker is a clas
 
 `index_covers_tenant` inspects `node["condition"]` looking for equality on the smartGraphAttribute keyed against `@tenantId`. ArangoDB gives that condition as an OR of AND branches, and every branch must carry the equality (one conjunct of an AND is enough; a `NOT` carries nothing). The `_key == @tenantKey` check for a tenant-root index reads the condition the same way (`_condition_requires`). When the optimizer picks an index on another attribute, the tenant equality is the filter it fuses into the IndexNode instead; that filter (or a calculation) is read as for a scan, through AND only (`expr_scopes_tenant`). Layer 4 decides whether a site is already scoped with these same two functions, so a second pass over its own output adds nothing.
 
-A traversal is accepted when every vertex collection in play is satellite, OR it walks a disjoint SmartGraph whose attribute is enforced at storage, OR it keeps to the tenant (`traversal_confined_to_tenant`): its PRUNE (in a real plan, the node's `expression`) holds for every vertex whose tenant field is not the session tenant, and its vertex condition (the FILTER the optimizer fuses into the node, every branch) or a FILTER expression requires that field to be the session tenant. The tenant-scoped vertex collections must share one tenant field (one with none adds none: the guard leaves out its vertices). A real plan names its vertex collections in `vertexCollections` and its graph in `graph`, but for a traversal over edge collections (no named graph) that list holds only the collections the query names, not where the edges lead. Both layers therefore take the vertex collections from `traversal_reachable_vertex_collections`: a named graph's own, otherwise every collection the schema knows (plan, sharding profile, mapping, manifest). Whether a collection is tenant-scoped and its tenant field come from the shared `collection_touches_tenant` / `collection_tenant_field`, and the field choice from `traversal_tenant_fields`.
+A traversal is accepted when every vertex collection in play is satellite, OR it walks a disjoint SmartGraph whose attribute is enforced at storage, OR it keeps to the tenant (`traversal_confined_to_tenant`): its PRUNE (in a real plan, the node's `expression`) holds for every vertex whose tenant field is not the session tenant, and its vertex condition (the FILTER the optimizer fuses into the node, every branch) or a FILTER expression requires that field to be the session tenant. The tenant-scoped vertex collections must share one tenant field (one with none adds none: the guard leaves out its vertices). One more vertex counts as the tenant's: the session's own document in a tenant-root collection (`tenant_root_collections`), by `_id`. The PRUNE may leave it out (`AND v._id != CONCAT("<root>/", @tenantKey)`) and the FILTER may admit it (`OR v._id == …`, every branch the tenant's or that document); in a real plan the `CONCAT` is folded to `"<root>/<sentinel>"`, so another tenant's root, or the session's own written as a literal, is refused. A collection that also holds tenant-scoped rows is not a tenant root here (§8.5). A real plan names its vertex collections in `vertexCollections` and its graph in `graph`, but for a traversal over edge collections (no named graph) that list holds only the collections the query names, not where the edges lead. Both layers therefore take the vertex collections from `traversal_reachable_vertex_collections`: a named graph's own, otherwise every collection the schema knows (plan, sharding profile, mapping, manifest). Whether a collection is tenant-scoped and its tenant field come from the shared `collection_touches_tenant` / `collection_tenant_field`, and the field choice from `traversal_tenant_fields`.
 
 The walk checks scans (`EnumerateCollectionNode`), index lookups (`IndexNode`), traversals (`TraversalNode`) and the index lookups a 3.12 `JoinNode` merges, each of these as the IndexNode it replaces (`join_members`), and walks subquery bodies. Every other node must be one that reads and changes no collection, only computing, filtering, sorting, grouping, limiting or moving rows the checked nodes produced (`PASS_THROUGH_NODE_TYPES`, `arango_cypher/tenant_plan_nodes.py`). In a schema with tenant data Layer 5 refuses any other node with `UNCHECKED_PLAN_NODE` (`find_unchecked_node`): writes (`InsertNode`, `UpdateNode`, `ReplaceNode`, `RemoveNode`, `UpsertNode` and their cluster forms, which can name a document by key), path searches (`ShortestPathNode`, `EnumeratePathsNode` for `K_SHORTEST_PATHS` / `K_PATHS`), views (`EnumerateViewNode`), vector search, and any node type it does not know, so a type a later ArangoDB adds is refused until it is reviewed. Layer 4 rewrites a `JoinNode`'s lookups as it rewrites index lookups.
 
@@ -723,7 +731,7 @@ Live suites against a real ArangoDB, each gated on `RUN_INTEGRATION=1` like the 
 - `test_tenant_filter_scope_live.py` — only a FILTER directly after a scan scopes it.
 - `test_tenant_plan_nodes_live.py` — writes, path searches and views refused; 3.12 `JoinNode` lookups checked (needs the 3.12 server, `ARANGO_VECTOR_URL`).
 - `test_tenant_plan_cache_live.py` — plan-shape certification per bind values.
-- `test_tenant_root_live.py` — the session's own tenant document through `/execute`; other keys and literal keys refused.
+- `test_tenant_root_live.py` — the session's own tenant document through `/execute`; other keys and literal keys refused; traversals from and to the tenant root (the session's own document only).
 - `test_tenant_shared_collection_live.py` — a shared LPG collection is guarded in every order of the mapping's entities.
 - `test_tenant_counts_live.py` — `POST /explain` and `POST /aql-profile` for a tenant-bound session: no size estimates or scan counts.
 

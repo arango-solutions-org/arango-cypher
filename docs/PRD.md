@@ -1898,6 +1898,11 @@ document as `MATCH (t:Tenant {_key: $tenantKey})`: Layer 5 plans `@tenantKey`,
 like `@tenantId`, as a per-call sentinel to tell the session's bind from a
 literal, accepts a lookup by it on the tenant root only, and refuses a
 `tenantKey` bind other than the session's.
+A traversal keeps the session's own tenant document inside its boundary
+(Layer 4 writes `v._id != CONCAT("<root>/", @tenantKey)` into its PRUNE and
+`OR v._id == …` into its FILTER; Layer 5 accepts that one document by the
+sentinel), so one from `MATCH (t:Tenant {_key: $tenantKey})` reaches the
+tenant's documents.
 A tenant-bound session is given no figure that
 counts every tenant's documents: `POST /explain` shows it the plan of the query
 it would run (Layer 4's rewrite, certified by Layer 5) without the plan's size

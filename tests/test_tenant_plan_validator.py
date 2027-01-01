@@ -981,6 +981,130 @@ class TestTraversalNode:
         guarded["edgeCollections"] = ["COUNTRYEDGE"]
         self._validate(guarded)
 
+    # ``FOR v IN 1..1 OUTBOUND t TENANTOWNSASSET`` from the session's tenant
+    # document: the tenant root has no tenant field and AQL tests the PRUNE
+    # on the start vertex, so the boundary keeps the session's own tenant
+    # document inside it, ``CONCAT("Tenant/", @tenantKey)`` by ``_id``.
+
+    @staticmethod
+    def _root_id(prefix: str = "Tenant/", key: dict[str, Any] | None = None) -> dict[str, Any]:
+        return {
+            "type": "function call",
+            "name": "CONCAT",
+            "subNodes": [
+                {
+                    "type": "array",
+                    "subNodes": [
+                        {"type": "value", "value": prefix},
+                        key or {"type": "parameter", "name": "tenantKey"},
+                    ],
+                }
+            ],
+        }
+
+    def _root_aware(self, own: dict[str, Any], *, filter_branch: bool = True) -> dict[str, Any]:
+        prune = {
+            "type": "logical and",
+            "subNodes": [self._field("compare !=", self.TENANT), self._field("compare !=", own, "_id")],
+        }
+        branches = [[self._field("compare ==", self.TENANT)]]
+        if filter_branch:
+            branches.append([self._field("compare ==", own, "_id")])
+        return self._real(prune=prune, condition=self._dnf(*branches))
+
+    def _validate_with_key(self, node: dict[str, Any], *extra: dict[str, Any]) -> None:
+        _call_validate(
+            plan=_wrap_plan([_singleton_node(), node, *extra, _return_node(nid=9)]),
+            bind_vars={"tenantId": "tenant-A-uuid", "tenantKey": "tenant-A-uuid"},
+        )
+
+    def test_a_boundary_that_keeps_the_sessions_own_tenant_document_is_accepted(self) -> None:
+        self._validate_with_key(self._root_aware(self._root_id()))
+
+    def test_a_tenant_filter_or_the_own_root_left_as_a_calculation_counts(self) -> None:
+        node = self._root_aware(self._root_id())
+        del node["condition"]
+        calc = {
+            "type": "CalculationNode",
+            "id": 3,
+            "outVariable": {"name": "6", "id": 6},
+            "expression": {
+                "type": "logical or",
+                "subNodes": [
+                    self._field("compare ==", self.TENANT),
+                    self._field("compare ==", self._root_id(), "_id"),
+                ],
+            },
+        }
+        filter_node = {"type": "FilterNode", "id": 4, "inVariable": {"name": "6", "id": 6}}
+        self._validate_with_key(node, calc, filter_node)
+
+    @pytest.mark.parametrize(
+        "own",
+        [
+            # Another tenant's document, written as a literal.
+            {"type": "value", "value": "Tenant/tenant-B-uuid"},
+            # The session's own, written as a literal: only the bind counts.
+            {"type": "value", "value": "Tenant/tenant-A-uuid"},
+            # A document of a collection that is not the tenant root.
+            "Employee/",
+            # Another tenant's key in the CONCAT.
+            "literal key",
+        ],
+        ids=["literal-other-root", "literal-own-root", "not-a-root-collection", "literal-key"],
+    )
+    def test_a_boundary_around_any_other_document_is_rejected(self, own: Any) -> None:
+        if own == "Employee/":
+            own = self._root_id("Employee/")
+        elif own == "literal key":
+            own = self._root_id(key={"type": "value", "value": "tenant-B-uuid"})
+        with pytest.raises(TenantScopeViolation) as exc_info:
+            self._validate_with_key(self._root_aware(own))
+        assert exc_info.value.code == "UNCONSTRAINED_TRAVERSAL"
+
+    def test_a_filter_branch_that_is_neither_the_tenant_nor_its_root_is_rejected(self) -> None:
+        name = self._field("compare ==", {"type": "value", "value": "x"}, "NAME")
+        node = self._root_aware(self._root_id(), filter_branch=False)
+        node["condition"]["subNodes"].append({"type": "n-ary and", "subNodes": [name]})
+        with pytest.raises(TenantScopeViolation) as exc_info:
+            self._validate_with_key(node)
+        assert exc_info.value.code == "UNCONSTRAINED_TRAVERSAL"
+
+    def test_a_resolved_own_root_is_accepted_only_as_the_planned_sentinel(self) -> None:
+        """ArangoDB folds ``CONCAT("Tenant/", @tenantKey)`` to one value.
+        Layer 5 plans ``@tenantKey`` as a per-call sentinel, so only
+        ``Tenant/<sentinel>`` is the session's own document; the real key,
+        written as a literal, is not."""
+
+        def explain(aql: str, bind_vars: dict[str, Any] | None = None) -> dict[str, Any]:
+            binds = dict(bind_vars or {})
+            key = binds["tenantKey"] if "@tenantKey" in aql else "tenant-A-uuid"
+            tenant = {"type": "value", "value": binds.get("tenantId")}
+            own = {"type": "value", "value": f"Tenant/{key}"}
+            prune = {
+                "type": "logical and",
+                "subNodes": [self._field("compare !=", tenant), self._field("compare !=", own, "_id")],
+            }
+            condition = self._dnf(
+                [self._field("compare ==", tenant)], [self._field("compare ==", own, "_id")]
+            )
+            node = self._real(prune=prune, condition=condition)
+            return {"plan": _wrap_plan([_singleton_node(), node, _return_node(nid=9)])}
+
+        kwargs: dict[str, Any] = {
+            "db": SimpleNamespace(aql=SimpleNamespace(explain=explain)),
+            "manifest": _manifest(),
+            "sharding_profile": _sharding_profile(),
+            "session": _FakeSession(),
+        }
+        binds = {"tenantId": "tenant-A-uuid", "tenantKey": "tenant-A-uuid"}
+        validate_plan(aql='... CONCAT("Tenant/", @tenantKey) ...', bind_vars=binds, **kwargs)
+        with pytest.raises(TenantScopeViolation) as exc_info:
+            validate_plan(
+                aql="... 'Tenant/tenant-A-uuid' ...", bind_vars={"tenantId": "tenant-A-uuid"}, **kwargs
+            )
+        assert exc_info.value.code == "UNCONSTRAINED_TRAVERSAL"
+
 
 # ---------------------------------------------------------------------------
 # SubqueryNode tests
