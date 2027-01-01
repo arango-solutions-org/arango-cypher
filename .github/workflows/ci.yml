@@ -148,3 +148,7 @@ jobs:
           path: ~/.cache/arango-cypher/ldbc
           key: ldbc-${{ hashFiles('tests/ldbc/datasets.py') }}
       - run: pytest -m integration --tb=short -q
+      # The tenant layers read EXPLAIN plans, and 3.12 gives other shapes than
+      # 3.11: run their suites on both.
+      - name: Tenant isolation on ArangoDB 3.12
+        run: ARANGO_URL="$ARANGO_VECTOR_URL" pytest -m integration --tb=short -q tests/integration/test_tenant_*_live.py

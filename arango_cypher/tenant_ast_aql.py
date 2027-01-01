@@ -121,6 +121,7 @@ from .tenant_plan_collections import (
     traversal_tenant_fields,
 )
 from .tenant_plan_nodes import join_members
+from .tenant_plan_projections import resolve_loaded_attributes
 from .tenant_plan_validator import (
     expr_scopes_tenant,
     guarding_filter_exprs,
@@ -1160,7 +1161,7 @@ def inject_tenant_scope(
         tenant_id=tenant_id,
         tenant_key=tenant_key,
     )
-    _walk_plan(plan, rewriter)
+    _walk_plan(resolve_loaded_attributes(plan), rewriter)
     rewritten = rewriter.apply()
     if rewriter.changes:
         logger.info(
