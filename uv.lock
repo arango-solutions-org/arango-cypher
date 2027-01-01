@@ -125,7 +125,7 @@ requires-dist = [
     { name = "antlr4-tools", marker = "extra == 'dev'" },
     { name = "arango-cypher-py", extras = ["analyzer"], marker = "extra == 'dev'" },
     { name = "arango-cypher-py", extras = ["analyzer"], marker = "extra == 'service'" },
-    { name = "arango-query-core", specifier = ">=0.3.0,<0.4.0" },
+    { name = "arango-query-core", specifier = ">=0.3.4,<0.4.0" },
     { name = "arangodb-schema-analyzer", marker = "extra == 'analyzer'", specifier = ">=0.14.1,<0.27.0" },
     { name = "fastapi", specifier = ">=0.100.0" },
     { name = "fastapi", marker = "extra == 'dev'", specifier = ">=0.100.0" },
@@ -156,11 +156,11 @@ deploy = [{ name = "arango-byoc-deploy", git = "https://github.com/ArthurKeen/ar
 
 [[package]]
 name = "arango-query-core"
-version = "0.3.1"
+version = "0.3.4"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/c5/84/59e87a50b13eda357d5dd566bd767a968456db3dbd42c2c9c772087fda27/arango_query_core-0.3.1.tar.gz", hash = "sha256:4bf206ac7b0e52117deb7fc6ba9eef3c87c0045091459c2c8a5d27fd6f5694bb", size = 149779, upload-time = "2026-12-12T00:47:34.722Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3b/26/07c9b90a442c00ec72a2ca2cc9574866db746081fe9aa121561ff223f1ad/arango_query_core-0.3.4.tar.gz", hash = "sha256:3bc79a4d2dba22604b5e6d97630f4389ec77ec787fb03d6c402c32f092134dc0", size = 179756, upload-time = "2026-12-28T19:34:08.212Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/73/55/077ecf8c12925f5ad7d7face115c8987f20aace547086751ade9bad12ab6/arango_query_core-0.3.1-py3-none-any.whl", hash = "sha256:d341ef15ccf564037f2f094ebc2d01536b61ec434ead1d3404220d5d827d89cd", size = 77252, upload-time = "2026-12-12T00:47:33.48Z" },
+    { url = "https://files.pythonhosted.org/packages/bf/05/3fe8e01813e8850f34d5f15ce59da77be2ede447a842230ae1d236482067/arango_query_core-0.3.4-py3-none-any.whl", hash = "sha256:e58c082d456e5a6bcc5872031f00e4ebb1e8e6cd42ace49ece0e103b66ce27a1", size = 93909, upload-time = "2026-12-28T19:34:06.956Z" },
 ]
 
 [[package]]

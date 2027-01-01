@@ -18,10 +18,12 @@ dependencies = [
   # (supertypes: MULTI_LABEL/UNION styles, is_supertype, supertype_members),
   # which the LPG supertype translation needs (WP-35). 0.3.0 adds transactional
   # run_statements (#21), sets PropertyInfo.type default to "" (#19), and
-  # enforces strict LLM_PROVIDER validation. For co-development against the
+  # enforces strict LLM_PROVIDER validation. 0.3.4 has the search catalog
+  # (record_search_indexes, read_search_catalog) that CALL arango.search_text
+  # reads. For co-development against the
   # sibling checkout, `pip install -e ../arango-query-core` first — pip skips
   # index resolution when the requirement is already satisfied.
-  "arango-query-core>=0.3.0,<0.4.0",
+  "arango-query-core>=0.3.4,<0.4.0",
   "python-arango>=8.1.1",
   # Imported directly by service/platform_auth.py to classify the decode
   # errors python-arango raises for a forwarded platform JWT; python-arango

@@ -610,6 +610,27 @@ class TestSchemaFingerprints:
         db_after = self._make_db([{"name": "users", "type": 2}, {"name": "orders", "type": 2}])
         assert _shape_fingerprint(db_before) != _shape_fingerprint(db_after)
 
+    def test_both_fingerprints_change_with_a_view(self):
+        """A view decides what ``CALL arango.search_text`` can search."""
+        from arango_cypher.schema_acquire import _full_fingerprint, _shape_fingerprint
+
+        without = self._make_db([{"name": "users", "type": 2}])
+        for fingerprint in (_shape_fingerprint, _full_fingerprint):
+            seen = {fingerprint(without)}
+            for views in ("one view", "another view"):
+                with patch("arango_cypher.schema_acquire.search_fingerprint", return_value=views):
+                    seen.add(fingerprint(without))
+            assert len(seen) == 3
+
+    def test_views_that_cannot_be_read_leave_the_fingerprints_alone(self):
+        from arango_cypher.schema_acquire import _shape_fingerprint
+
+        db = self._make_db([{"name": "users", "type": 2}])
+        with patch("arango_cypher.schema_acquire.search_fingerprint", return_value=None):
+            plain = _shape_fingerprint(db)
+        with patch("arango_cypher.schema_acquire.search_fingerprint", side_effect=RuntimeError("forbidden")):
+            assert _shape_fingerprint(db) == plain
+
     def test_full_fp_changes_with_count(self):
         from arango_cypher.schema_acquire import _full_fingerprint
 

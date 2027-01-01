@@ -531,10 +531,18 @@ physical ends, so every analyzer-derived edge printed `?('?') -> ?('?')`, a
 list-valued end raised `TypeError`, and the hint derived direction from
 cardinality, which walks every child → parent edge the wrong way.
 
+**What can be searched.** Acquisition records, on each entity, which of its
+properties a text view serves and with which analyzer
+(`"textIndexes": [{"view", "analyzer", "fields"}]`, by arango-query-core's
+`record_search_indexes`, shared with `arango-sparql-py`). Only a view whose
+analyzer splits text into words is recorded, since a search through any other
+would be wrong without saying so. A
+user who may not read the views gets a mapping without them.
+
 ### 7.3 Change detection & two-tier cache
 
 Two fingerprints drive a cheap read-only probe: a **shape fingerprint** (collection
-set + types + full index digests, stable under ordinary writes) and a **full
+set + types + full index digests + views, stable under ordinary writes) and a **full
 fingerprint** (shape + row counts). `describe_schema_change(db)` returns one of
 `unchanged` / `stats_changed` / `shape_changed` / `no_cache`, letting long-running
 services skip unnecessary re-introspection:

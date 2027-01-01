@@ -34,6 +34,8 @@ from arango_query_core import (
     MappingResolver,
     MappingSource,
     is_valid_collection_name,
+    record_search_indexes,
+    search_fingerprint,
 )
 
 from ._arango_sync import bind, sync
@@ -574,6 +576,19 @@ def _fallback_fingerprint(
     return hashlib.sha256("|".join(parts).encode()).hexdigest()
 
 
+def _with_views(db: StandardDatabase, fingerprint: str) -> str:
+    """*fingerprint* combined with a digest of the database's views and
+    analyzers, which the analyzer's fingerprints leave out: a view that changes
+    changes which properties ``CALL arango.search_text`` can search. Unchanged
+    when there are no views, so such a database keeps its cached mapping."""
+    try:
+        views = search_fingerprint(db)
+    except Exception:  # noqa: BLE001 - a user who may not read views still gets a mapping
+        logger.debug("could not read the views for the schema fingerprint", exc_info=True)
+        return fingerprint
+    return hashlib.sha256(f"{fingerprint}|{views}".encode()).hexdigest() if views else fingerprint
+
+
 def _shape_fingerprint(db: StandardDatabase, *, cache_collection: str = DEFAULT_CACHE_COLLECTION) -> str:
     """Hash of the schema *shape*: collection set, types, and index digests.
 
@@ -597,9 +612,13 @@ def _shape_fingerprint(db: StandardDatabase, *, cache_collection: str = DEFAULT_
     try:
         from schema_analyzer import fingerprint_physical_shape
     except ImportError:
-        return _fallback_fingerprint(db, include_counts=False, cache_collection=cache_collection)
+        return _with_views(
+            db, _fallback_fingerprint(db, include_counts=False, cache_collection=cache_collection)
+        )
 
-    return fingerprint_physical_shape(db, exclude_collections=set(service_collections(cache_collection)))
+    return _with_views(
+        db, fingerprint_physical_shape(db, exclude_collections=set(service_collections(cache_collection)))
+    )
 
 
 def _full_fingerprint(db: StandardDatabase, *, cache_collection: str = DEFAULT_CACHE_COLLECTION) -> str:
@@ -618,9 +637,13 @@ def _full_fingerprint(db: StandardDatabase, *, cache_collection: str = DEFAULT_C
     try:
         from schema_analyzer import fingerprint_physical_counts
     except ImportError:
-        return _fallback_fingerprint(db, include_counts=True, cache_collection=cache_collection)
+        return _with_views(
+            db, _fallback_fingerprint(db, include_counts=True, cache_collection=cache_collection)
+        )
 
-    return fingerprint_physical_counts(db, exclude_collections=set(service_collections(cache_collection)))
+    return _with_views(
+        db, fingerprint_physical_counts(db, exclude_collections=set(service_collections(cache_collection)))
+    )
 
 
 @dataclass(frozen=True)
@@ -640,8 +663,8 @@ class SchemaChangeReport:
     - ``"stats_changed"`` — shape matches but counts differ. Calling
       ``get_mapping()`` will reuse the cached conceptual schema + physical
       mapping and refresh only the cardinality statistics in metadata.
-    - ``"shape_changed"`` — the collection set, a collection's type, or an
-      index set has changed. Calling ``get_mapping()`` triggers a full
+    - ``"shape_changed"`` — the collection set, a collection's type, an index
+      set or a view has changed. Calling ``get_mapping()`` triggers a full
       re-introspection (analyzer or heuristic).
     - ``"no_cache"`` — nothing cached yet; first call since service start or
       after an explicit invalidation. ``get_mapping()`` will do a full
@@ -2438,7 +2461,7 @@ def get_mapping(
     -------
     Two fingerprints drive the cache decisions:
 
-    - A *shape* fingerprint (collections + types + index digests). When it
+    - A *shape* fingerprint (collections + types + index digests + views). When it
       matches, the cached conceptual + physical mapping is reused.
     - A *full* fingerprint (shape + row counts). When it matches, cached
       cardinality statistics are reused too; when only it differs,
@@ -2580,6 +2603,11 @@ def _build_fresh_bundle(
                 ),
                 install_hint="pip install arangodb-schema-analyzer",
             )
+
+    # Which properties a text view serves (``textIndexes``), and the details of geo
+    # and vector indexes: the analyzer reads no views. What cannot be read is
+    # logged and left out.
+    record_search_indexes(db, bundle.physical_mapping)
 
     # Normalize open-vocabulary, type-discriminated edge collections regardless
     # of which builder ran: cap to the top relationship types by edge volume and
