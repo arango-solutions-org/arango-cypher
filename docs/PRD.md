@@ -1896,7 +1896,8 @@ reads it directly after the scan (or fused into it): one the query merely
 computes (`LET m = <test> FILTER NOT m`), or that sits behind a `SORT`,
 `LIMIT`, `COLLECT`, subquery or another loop, does not count, so Layer 4
 injects the tenant FILTER and Layer 5 refuses the query without it. Layer 5
-checks scans, index lookups, traversals and a 3.12 `JoinNode`'s lookups; any
+checks scans, index lookups, traversals and a 3.12 `JoinNode`'s lookups (3.12's
+loaded attributes are read as the attributes they are); any
 other plan node that reads or changes a collection (writes, which can name a
 document by key, shortest-path and K-paths searches, views, vector search, and
 node types it does not know) is refused in a schema with tenant data
@@ -1998,7 +1999,7 @@ security review, ongoing) live in
 - **NL eval gate** — opt-in (`RUN_NL2CYPHER_EVAL=1`), nightly CI matrix over
   OpenAI + Anthropic against committed baselines.
 - **CI** — `ci.yml` (ruff + unit incl. the conformance ratchet + integration on
-  Py 3.11/3.12 against Arango 3.11, and 3.12.12 for vector search) on every push/PR; `nl2cypher-eval.yml` nightly (non-blocking); and
+  Py 3.11/3.12 against Arango 3.11, and 3.12.12 for vector search and the tenant suites) on every push/PR; `nl2cypher-eval.yml` nightly (non-blocking); and
   `tck-coverage.yml` weekly/manual, publishing translation and live-execution
   metrics while running the Neo4j cross-validation suites.
 

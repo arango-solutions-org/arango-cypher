@@ -97,6 +97,7 @@ from .tenant_plan_collections import (
 )
 from .tenant_plan_functions import find_refused_call
 from .tenant_plan_nodes import find_service_collection, find_unchecked_node, join_members
+from .tenant_plan_projections import resolve_loaded_attributes
 
 logger = logging.getLogger(__name__)
 
@@ -319,6 +320,10 @@ def validate_plan(
         _log_violation(violation, session=session)
         raise violation
 
+    # The audit log digests the plan as ArangoDB gave it; the checks read the
+    # one with 3.12's loaded attributes written as attribute accesses.
+    digests = _digests(aql=aql, bind_vars=bind_vars, plan=plan)
+    plan = resolve_loaded_attributes(plan)
     raw_nodes = plan.get("nodes")
     nodes: list[dict[str, Any]] = raw_nodes if isinstance(raw_nodes, list) else []
 
@@ -332,8 +337,6 @@ def validate_plan(
         tenant_key_sentinel=tenant_key_sentinel,
     )
     touches_tenant_data = walker.classify_touches_tenant_data(nodes)
-
-    digests = _digests(aql=aql, bind_vars=bind_vars, plan=plan)
 
     # DOCUMENT(), CALL(), APPLY() and user functions read by id, unseen by the walk.
     if schema_touches_tenant(manifest, sharding_profile, collection_to_entity or {}):
@@ -1047,8 +1050,9 @@ def expr_scopes_tenant(
 # Plan nodes that may sit between a collection access and the FILTER that
 # scopes it: none reorders or consumes rows. A NoResultsNode drops them all;
 # the optimizer puts one after a scan whose filters contradict each other
-# (the tenant's FILTER and another tenant's literal).
-_FILTER_RUN_NODE_TYPES = frozenset({"CalculationNode", "FilterNode", "NoResultsNode"})
+# (the tenant's FILTER and another tenant's literal). A MaterializeNode fetches
+# the documents of the rows an index lookup found, one for one.
+_FILTER_RUN_NODE_TYPES = frozenset({"CalculationNode", "FilterNode", "NoResultsNode", "MaterializeNode"})
 
 
 def guarding_filter_exprs(nodes: list[Any], node: dict[str, Any]) -> list[dict[str, Any]]:
