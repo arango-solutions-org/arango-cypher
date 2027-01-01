@@ -536,7 +536,7 @@ properties a text view serves and with which analyzer
 (`"textIndexes": [{"view", "analyzer", "fields"}]`, by arango-query-core's
 `record_search_indexes`, shared with `arango-sparql-py`). Only a view whose
 analyzer splits text into words is recorded, since a search through any other
-would be wrong without saying so. A
+would be wrong without saying so. `CALL arango.search_text` (§9) reads it. A
 user who may not read the views gets a mapping without them.
 
 ### 7.3 Change detection & two-tier cache
@@ -1598,7 +1598,29 @@ ArangoDB-native capabilities to Cypher, arity-checked and allow/deny-list aware:
 - **Document** — `attributes`, `has`, `merge`, `unset`, `keep`, `zip`, `value`,
   `values`, `flatten`, `parse_identifier`, `document`.
 - **Procedures** (`CALL arango.*`) — `fulltext`, `near`, `within`,
-  `shortest_path`, `k_shortest_paths`.
+  `shortest_path`, `k_shortest_paths`, and the search procedure below.
+- **Text search** —
+  `CALL arango.search_text('Ticket', 'body', 'late delivery', 10) YIELD node, score`
+  (`arango_cypher/extensions/search_procedures.py`). It names a label and a
+  property; the mapping says which view serves them (§7.2).
+  - It finds the nodes of the label whose property holds every word of the
+    text, as the view's analyzer reads both (`text_en` ignores case and
+    endings). A null text, or one with no words (`'?'`), finds nothing.
+  - `score` is BM25: higher is better, and comparable only within one search.
+  - The optional limit keeps the best matches of the label (among equal scores,
+    any). It is applied inside the call, so a MATCH or WHERE after it can leave
+    fewer rows; to limit last, write `ORDER BY score DESC LIMIT n`.
+  - The label and the property are strings written in the query. The text is a
+    string, a parameter or any expression, such as a property matched before.
+    The limit is a positive integer or a parameter. Anything else is refused.
+  - A property with no such view is refused (`SEARCH_INDEX_MISSING`, naming what
+    can be searched), since searching a view that does not hold it finds nothing
+    and says nothing. A label stored in several collections is refused
+    (`UNSUPPORTED`).
+  - In a schema with tenant data, a tenant-bound session refuses it
+    (`UNCHECKED_PLAN_NODE`, §11), until the tenant layers can guard a view.
+  - It answers as `text:query` does in `arango-sparql-py`, and both are tested
+    with the same questions (`tests/fixtures/field_service/`).
 - **Registered procedures** (`arango_cypher/procedures.py`). Any other
   procedure is registered on the `ExtensionRegistry` passed to `translate`, and
   follows the invocation protocol. Its compiler receives a

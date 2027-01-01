@@ -27,7 +27,6 @@ questions:
   - id: T1
     question: Which tickets mention a late delivery?
     needs: [text]
-    waits_for: WP-CY-TEXT
     cypher: |
       CALL arango.search_text('Ticket', 'body', 'late delivery') YIELD node
       RETURN node._key AS x
@@ -36,7 +35,6 @@ questions:
   - id: T2
     question: What are the two best matches for "renewal price"?
     needs: [text]
-    waits_for: WP-CY-TEXT
     cypher: |
       CALL arango.search_text('Ticket', 'body', 'renewal price', 2) YIELD node, score
       RETURN node._key AS x, score ORDER BY score DESC
@@ -46,7 +44,6 @@ questions:
   - id: T3
     question: Which customers raised tickets about late delivery?
     needs: [text]
-    waits_for: WP-CY-TEXT
     cypher: |
       CALL arango.search_text('Ticket', 'body', 'late delivery') YIELD node
       MATCH (node)-[:raisedBy]->(c:Customer)
@@ -56,7 +53,6 @@ questions:
   - id: T4
     question: Which tickets match "?"?
     needs: [text]
-    waits_for: WP-CY-TEXT
     cypher: |
       CALL arango.search_text('Ticket', 'body', '?') YIELD node
       RETURN node._key AS x
@@ -65,7 +61,6 @@ questions:
   - id: T5
     question: How many tickets at each site mention a refund?
     needs: [text]
-    waits_for: WP-CY-TEXT
     cypher: |
       CALL arango.search_text('Ticket', 'body', 'refund') YIELD node
       MATCH (node)-[:atSite]->(s:Site)
@@ -75,7 +70,6 @@ questions:
   - id: T6
     question: Which customers match "acme" by text?
     needs: [text]
-    waits_for: WP-CY-TEXT
     cypher: |
       CALL arango.search_text('Customer', 'name', 'acme') YIELD node
       RETURN node._key AS x
@@ -197,7 +191,6 @@ questions:
   - id: X1
     question: Which tickets about late delivery are at sites within 5 km of the depot?
     needs: [text, geo]
-    waits_for: WP-CY-TEXT
     params: {depot: depot}
     cypher: |
       CALL arango.search_text('Ticket', 'body', 'late delivery') YIELD node

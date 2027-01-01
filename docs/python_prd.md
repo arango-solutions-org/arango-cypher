@@ -1459,7 +1459,7 @@ Constraints:
 Some Arango features are fundamentally "source changing" (e.g. querying an ArangoSearch view, vector topK retrieval). Those are better expressed as procedures that yield rows.
 
 Shape:
-- `CALL arango.search("viewName", {query: "...", ...}) YIELD doc, score`
+- `CALL arango.search_text('Ticket', 'body', 'late delivery', 10) YIELD node, score` (implemented; rules in `PRD.md` §9). It names a label and a property, never a view: the mapping finds the view, and the label then restricts the search
 - `CALL arango.vector_near("collectionOrView", $vector, {k: 20}) YIELD doc, distance`
 
 Compilation model:
@@ -1479,7 +1479,7 @@ This is powerful but risky. If included at all:
 High-level mapping targets for the registry:
 - **Full-text search**:
   - procedure form that changes source to an ArangoSearch view
-  - AQL: `FOR d IN view SEARCH ... SORT BM25(d) DESC RETURN ...`
+  - AQL: `FOR d IN view SEARCH ... SORT BM25(d) DESC RETURN ...` (`arango.search_text`)
 - **Vector search**:
   - procedure form that returns topK candidates
   - AQL pattern depends on index type/version, but always: (a) query vector (b) topK results (c) return docs + distance/score
@@ -1532,6 +1532,7 @@ All extensions below are implemented in `arango_cypher/extensions/` and register
 | `procedures.py` | `CALL arango.within(coll, lat, lon, radius)` | `WITHIN(...)` | Geo |
 | `procedures.py` | `CALL arango.shortest_path(start, target, edgeColl, dir)` | `FOR v IN dir SHORTEST_PATH start TO target edgeColl RETURN v` | Graph |
 | `procedures.py` | `CALL arango.k_shortest_paths(start, target, edgeColl, dir)` | `FOR p IN dir K_SHORTEST_PATHS start TO target edgeColl RETURN p` | Graph |
+| `search_procedures.py` | `CALL arango.search_text('Label', 'property', text[, limit]) YIELD node, score` | `FOR d IN view SEARCH … [SORT BM25(d) DESC LIMIT n] RETURN {node, score}` | Full-text |
 
 ### 7A.5 Nested-document policy (hierarchical JSON)
 

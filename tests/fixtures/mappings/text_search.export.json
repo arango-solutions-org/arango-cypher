@@ -1,0 +1,101 @@
+{
+  "conceptualSchema": {
+    "entities": [
+      {
+        "labels": [
+          "Ticket"
+        ],
+        "name": "Ticket",
+        "properties": []
+      },
+      {
+        "labels": [
+          "Note"
+        ],
+        "name": "Note",
+        "properties": []
+      },
+      {
+        "labels": [
+          "Site"
+        ],
+        "name": "Site",
+        "properties": []
+      }
+    ],
+    "properties": [],
+    "relationships": [
+      {
+        "fromEntity": "Ticket",
+        "properties": [],
+        "toEntity": "Site",
+        "type": "AT_SITE"
+      }
+    ]
+  },
+  "metadata": {
+    "source": "handwritten: a label with its own collection, and two that share one"
+  },
+  "physicalMapping": {
+    "entities": {
+      "Ticket": {
+        "style": "COLLECTION",
+        "collectionName": "tickets",
+        "properties": {
+          "summary": {
+            "path": [
+              "details",
+              "summary"
+            ]
+          }
+        },
+        "textIndexes": [
+          {
+            "view": "support_text",
+            "analyzer": "text_en",
+            "fields": [
+              "details.summary"
+            ]
+          }
+        ]
+      },
+      "Note": {
+        "style": "LABEL",
+        "collectionName": "documents",
+        "typeField": "kind",
+        "typeValue": "Note",
+        "properties": {
+          "body": {
+            "field": "body"
+          }
+        },
+        "textIndexes": [
+          {
+            "view": "support_text",
+            "analyzer": "text_en",
+            "fields": [
+              "body"
+            ]
+          }
+        ]
+      },
+      "Site": {
+        "style": "LABEL",
+        "collectionName": "documents",
+        "typeField": "kind",
+        "typeValue": "Site",
+        "properties": {
+          "name": {
+            "field": "name"
+          }
+        }
+      }
+    },
+    "relationships": {
+      "AT_SITE": {
+        "style": "DEDICATED_COLLECTION",
+        "edgeCollectionName": "at_site"
+      }
+    }
+  }
+}

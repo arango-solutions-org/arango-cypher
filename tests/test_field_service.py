@@ -30,7 +30,7 @@ def test_a_question_is_well_formed(question: fs.Question) -> None:
     parse_cypher(question.cypher)  # also those the translator cannot answer yet
     assert sum(x is not None for x in (question.answer, question.counts, question.refused)) == 1
     assert question.needs <= {"text", "geo", "vector"}
-    assert question.waits_for in {None, "WP-CY-GEO", "WP-CY-TEXT", "WP-CY-VEC"}
+    assert question.waits_for in {None, "WP-CY-GEO", "WP-CY-VEC"}
     assert all(f"${name}" in question.cypher for name in question.params)
     keys = {r["key"] for rows in DATA.records.values() for r in rows}
     named = [*(question.answer or ()), *question.undecided, *(question.counts or ())]

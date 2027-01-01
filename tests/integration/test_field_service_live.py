@@ -21,6 +21,7 @@ from arango_query_core import CoreError, ExtensionPolicy, ExtensionRegistry
 
 from arango_cypher import translate
 from arango_cypher.extensions import register_all_extensions
+from arango_cypher.schema_acquire import describe_schema_change, get_mapping
 from tests.helpers import field_service as fs
 
 pytestmark = pytest.mark.integration
@@ -122,6 +123,47 @@ def test_a_vector_question_has_its_answer(
     vector_databases: dict[str, Any], layout: fs.Layout, question: fs.Question
 ) -> None:
     _check(vector_databases[layout.name], layout, question)
+
+
+@pytest.mark.parametrize("layout", fs.LAYOUTS, ids=str)
+def test_an_acquired_mapping_can_be_searched(databases: dict[str, Any], layout: fs.Layout) -> None:
+    """The view is read from the database, and a change to it is noticed."""
+    db = databases[layout.name]
+    mapping = get_mapping(db, force_refresh=True)
+    entities = mapping.physical_mapping["entities"]
+    [label] = [name for name in entities if name.lower() in ("ticket", "tickets")]
+    assert entities[label]["textIndexes"] == [
+        {"view": layout.view, "analyzer": fs.ANALYZER, "fields": ["body"]}
+    ]
+
+    registry = ExtensionRegistry(policy=ExtensionPolicy(enabled=True))
+    register_all_extensions(registry)
+    query = f"CALL arango.search_text('{label}', 'body', 'late delivery') YIELD node RETURN node._key AS x"
+    out = translate(query, mapping=mapping, registry=registry)
+    found = [row["x"] for row in db.aql.execute(out.aql, bind_vars=out.bind_vars)]
+    assert sorted(found) == sorted(BY_ID["T1"].answer or ())
+
+    assert describe_schema_change(db).status == "unchanged"
+    db.create_arangosearch_view("one_more", {"links": {layout.labels["Note"]: {"includeAllFields": True}}})
+    try:
+        assert describe_schema_change(db).status == "shape_changed"
+    finally:
+        db.delete_view("one_more")
+
+
+@pytest.mark.parametrize("layout", fs.LAYOUTS, ids=str)
+def test_a_text_may_come_from_each_row(databases: dict[str, Any], layout: fs.Layout) -> None:
+    """Null and a text with no words find nothing, and the limit is per search."""
+    registry = ExtensionRegistry(policy=ExtensionPolicy(enabled=True))
+    register_all_extensions(registry)
+    query = (
+        "UNWIND ['late delivery', '?', '', null, 'delivery'] AS words "
+        "CALL arango.search_text('Ticket', 'body', words, 1) YIELD node, score "
+        "RETURN words AS x, count(node) AS n"
+    )
+    out = translate(query, mapping=fs.mapping(layout), registry=registry)
+    rows = databases[layout.name].aql.execute(out.aql, bind_vars=out.bind_vars)
+    assert {row["x"]: row["n"] for row in rows} == {"late delivery": 1, "delivery": 1}
 
 
 # -- by hand -------------------------------------------------------------------
