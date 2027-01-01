@@ -157,3 +157,39 @@ def test_profile_not_yet_supported_are_refused():
         assert name in nys
         assert not _translates(cypher), name
     assert not _translates("MATCH (p:Person) RETURN time(p.name) AS t", temporal_strings=True)
+
+
+def test_profile_property_field_renaming_is_declared_and_not_applied():
+    # The translator maps labels and relationship types to collections, but reads
+    # and writes each property under its Cypher name: a mapping property whose
+    # ``field`` differs is ignored, not refused. When renaming is implemented this
+    # test fails, and the profile, the capability matrix and PRD §8.4 change with it.
+    from arango_query_core import MappingBundle
+
+    from arango_cypher import translate
+
+    assert "property_field_renaming" in get_cypher_profile()["not_yet_supported"]
+    bundle = MappingBundle(
+        conceptual_schema={
+            "entities": [{"name": "Item", "labels": ["Item"], "properties": [{"name": "title"}]}],
+            "relationships": [],
+        },
+        physical_mapping={
+            "entities": {
+                "Item": {
+                    "style": "COLLECTION",
+                    "collectionName": "products",
+                    "properties": {"title": {"field": "productName", "type": "string"}},
+                }
+            },
+            "relationships": {},
+        },
+        metadata={},
+    )
+    reads = translate("MATCH (i:Item) WHERE i.title = 'Chai' RETURN i.title", mapping=bundle)
+    writes = translate("CREATE (i:Item {title: 'Chai'})", mapping=bundle)
+    assert "products" in reads.bind_vars.values()
+    for out in (reads, writes):
+        assert "productName" not in out.aql
+        assert "productName" not in str(out.bind_vars)
+    assert ".title" in reads.aql
